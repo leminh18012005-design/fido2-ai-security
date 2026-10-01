@@ -1,0 +1,641 @@
+import json
+import secrets
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from webauthn import (
+    base64url_to_bytes,
+    generate_authentication_options,
+    generate_registration_options,
+    options_to_json,
+    verify_authentication_response,
+    verify_registration_response,
+)
+from webauthn.helpers import bytes_to_base64url
+from webauthn.helpers.cose import COSEAlgorithmIdentifier
+from webauthn.helpers.structs import (
+    AuthenticatorSelectionCriteria,
+    PublicKeyCredentialDescriptor,
+    UserVerificationRequirement,
+)
+
+from app.config import get_settings
+from app.database import get_db
+from app.models.entities import (
+    AIModel,
+    AuditLog,
+    Credential,
+    Device,
+    LoginAttempt,
+    RecoveryCode,
+    RiskAssessment,
+    RiskPolicy,
+    SecurityAlert,
+    StepUpChallenge,
+    User,
+    UserSession,
+    WebauthnChallenge,
+)
+from app.schemas.auth import (
+    CreateUserRequest,
+    CreateUserResponse,
+    LoginOptionsRequest,
+    LoginVerifyRequest,
+    LoginVerifyResponse,
+    LogoutRequest,
+    RegisterVerifyRequest,
+    RegistrationOptionsRequest,
+    RecoveryRequest,
+    SessionResponse,
+    StepUpVerifyRequest,
+)
+from app.security import AuthenticatedUser, create_session_token, get_current_auth, hash_secret
+from app.services.risk_engine import get_risk_engine
+from app.utils.request import client_ip
+
+router = APIRouter(prefix="/auth", tags=["authentication"])
+CHALLENGE_TTL = timedelta(minutes=5)
+
+
+def _audit(db: Session, actor_id: UUID | None, action: str, entity_type: str, entity_id: str, request: Request) -> None:
+    db.add(
+        AuditLog(
+            actor_id=actor_id,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            ip_address=client_ip(request),
+            details={},
+        )
+    )
+
+
+def _challenge_value(credential: dict[str, object]) -> tuple[str, bytes]:
+    try:
+        response = credential["response"]
+        if not isinstance(response, dict):
+            raise ValueError
+        encoded = response["clientDataJSON"]
+        if not isinstance(encoded, str):
+            raise ValueError
+        client_data = json.loads(base64url_to_bytes(encoded))
+        challenge = client_data["challenge"]
+        if not isinstance(challenge, str):
+            raise ValueError
+        return challenge, base64url_to_bytes(challenge)
+    except (KeyError, ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="INVALID_CHALLENGE") from exc
+
+
+def _device_details(user_agent: str) -> tuple[str, str, str]:
+    agent = user_agent.lower()
+    browser = "Edge" if "edg/" in agent else "Firefox" if "firefox/" in agent else "Chrome" if "chrome/" in agent else "Safari" if "safari/" in agent else "Unknown browser"
+    os_name = "Windows" if "windows" in agent else "macOS" if "macintosh" in agent or "mac os" in agent else "Android" if "android" in agent else "iOS" if "iphone" in agent or "ipad" in agent else "Linux" if "linux" in agent else "Unknown OS"
+    return f"{os_name} · {browser}"[:100], os_name, browser
+
+
+def _get_or_create_device(db: Session, user: User, request: Request, now: datetime, *, count_login: bool) -> Device:
+    agent = request.headers.get("user-agent", "unknown")[:2000]
+    fingerprint = sha256(f"{user.id}:{agent}".encode("utf-8")).hexdigest()
+    device = db.scalar(select(Device).where(Device.user_id == user.id, Device.fingerprint_hash == fingerprint))
+    device_name, os_name, browser = _device_details(agent)
+    if device is None:
+        device = Device(
+            id=uuid4(), user_id=user.id, fingerprint_hash=fingerprint,
+            device_name=device_name, device_type="browser", os=os_name, browser=browser,
+            last_ip=client_ip(request), login_count=0,
+        )
+        db.add(device)
+        db.flush()
+    device.last_ip = client_ip(request)
+    device.last_seen_at = now
+    if count_login:
+        device.login_count += 1
+    return device
+
+
+def _new_session(
+    db: Session,
+    user: User,
+    attempt: LoginAttempt,
+    credential: Credential,
+    risk_level: str,
+    request: Request,
+    step_up_completed: bool,
+) -> tuple[UserSession, str]:
+    token = create_session_token()
+    policy = db.scalar(select(RiskPolicy).where(RiskPolicy.is_active.is_(True)).limit(1))
+    ttl_minutes = int(policy.session_ttl_minutes) if policy else 480
+    session = UserSession(
+        id=uuid4(),
+        user_id=user.id,
+        login_attempt_id=attempt.id,
+        device_id=attempt.device_id,
+        credential_id=credential.id,
+        refresh_token_hash=hash_secret(token),
+        ip_address=attempt.ip_address,
+        user_agent=attempt.user_agent,
+        risk_level=risk_level.lower(),
+        step_up_completed=step_up_completed,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes),
+    )
+    db.add(session)
+    return session, token
+
+
+@router.post("/users", response_model=CreateUserResponse, summary="Create an account for passkey registration")
+def create_user(payload: CreateUserRequest, request: Request, db: Session = Depends(get_db)) -> CreateUserResponse:
+    existing = db.scalar(select(User).where((User.username == payload.username) | (User.email == payload.email)))
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="Username or email is already registered")
+    user = User(
+        id=uuid4(),
+        username=payload.username,
+        email=payload.email,
+        display_name=payload.display_name,
+        webauthn_user_id=secrets.token_bytes(32),
+        role="user",
+        status="pending",
+    )
+    recovery_code = secrets.token_urlsafe(18)
+    db.add(user)
+    db.flush()  # ✅ THÊM DÒNG NÀY
+    db.add(RecoveryCode(id=uuid4(), user_id=user.id, code_hash=hash_secret(recovery_code)))
+    _audit(db, user.id, "account_created", "user", str(user.id), request)
+    db.commit()
+    return CreateUserResponse(user_id=user.id, username=user.username, recovery_code=recovery_code, message="Account created. Save the one-time recovery code, then register a passkey.")
+
+
+@router.post("/passkey/register/options", summary="Generate passkey registration options")
+def registration_options(payload: RegistrationOptionsRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, object]:
+    if payload.user_id is not None:
+        user = db.get(User, payload.user_id)
+    else:
+        user = db.scalar(select(User).where((User.username == payload.username) | (User.email == payload.username)))
+    if user is None:
+        raise HTTPException(status_code=404, detail="USER_NOT_FOUND")
+    if user.status in {"locked", "disabled"}:
+        raise HTTPException(status_code=403, detail="USER_LOCKED")
+    has_active_credential = db.scalar(
+        select(Credential.id).where(Credential.user_id == user.id, Credential.status == "active").limit(1)
+    ) is not None
+    if has_active_credential:
+        raise HTTPException(status_code=409, detail="Use the authenticated add-passkey flow for this account")
+    if user.role == "admin":
+        setup_token = get_settings().admin_setup_token
+        if not setup_token:
+            raise HTTPException(status_code=503, detail="ADMIN_SETUP_DISABLED")
+        if not payload.setup_token or not secrets.compare_digest(payload.setup_token, setup_token):
+            raise HTTPException(status_code=403, detail="Valid admin setup token is required")
+    return _create_registration_options(user, request, db)
+
+
+def _create_registration_options(user: User, request: Request, db: Session) -> dict[str, object]:
+    credentials = db.scalars(
+        select(Credential).where(Credential.user_id == user.id, Credential.status == "active")
+    ).all()
+    options = generate_registration_options(
+        rp_id=get_settings().rp_id,
+        rp_name=get_settings().rp_name,
+        user_id=user.webauthn_user_id,
+        user_name=user.username,
+        user_display_name=user.display_name,
+        challenge=secrets.token_bytes(32),
+        timeout=60000,
+        authenticator_selection=AuthenticatorSelectionCriteria(
+            user_verification=UserVerificationRequirement.REQUIRED,
+        ),
+        exclude_credentials=[
+            PublicKeyCredentialDescriptor(id=base64url_to_bytes(row.credential_id)) for row in credentials
+        ],
+        supported_pub_key_algs=[COSEAlgorithmIdentifier.ECDSA_SHA_256],
+    )
+    option_data = json.loads(options_to_json(options))
+    db.add(
+        WebauthnChallenge(
+            id=uuid4(),
+            user_id=user.id,
+            challenge=option_data["challenge"],
+            type="registration",
+            ip_address=client_ip(request),
+            expires_at=datetime.now(timezone.utc) + CHALLENGE_TTL,
+        )
+    )
+    db.commit()
+    return option_data
+
+
+@router.post("/passkey/register/verify", summary="Verify and store a new passkey")
+def registration_verify(payload: RegisterVerifyRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, object]:
+    if payload.user_id is not None:
+        user = db.get(User, payload.user_id)
+    else:
+        user = db.scalar(select(User).where((User.username == payload.username) | (User.email == payload.username)))
+    if user is None:
+        raise HTTPException(status_code=404, detail="USER_NOT_FOUND")
+    credential_data = payload.credential.model_dump(by_alias=True)
+    if payload.credential.id != payload.credential.rawId:
+        raise HTTPException(status_code=400, detail="INVALID_CREDENTIAL")
+    challenge_text, challenge_bytes = _challenge_value(credential_data)
+    challenge = db.scalar(
+        select(WebauthnChallenge)
+        .where(WebauthnChallenge.challenge == challenge_text)
+        .with_for_update()
+    )
+    now = datetime.now(timezone.utc)
+    if challenge is None or challenge.type != "registration" or challenge.user_id != user.id:
+        raise HTTPException(status_code=400, detail="INVALID_CHALLENGE")
+    if challenge.used_at is not None:
+        raise HTTPException(status_code=400, detail="CHALLENGE_ALREADY_USED")
+    if challenge.expires_at <= now:
+        raise HTTPException(status_code=400, detail="CHALLENGE_EXPIRED")
+
+    # Consume before cryptographic verification so this challenge cannot be replayed.
+    challenge.used_at = now
+    db.commit()
+    try:
+        verified = verify_registration_response(
+            credential=credential_data,
+            expected_challenge=challenge_bytes,
+            expected_origin=get_settings().origin,
+            expected_rp_id=get_settings().rp_id,
+            require_user_verification=True,
+        )
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="INVALID_CREDENTIAL") from exc
+
+    credential_id = bytes_to_base64url(verified.credential_id)
+    if credential_id != payload.credential.id or db.scalar(select(Credential.id).where(Credential.credential_id == credential_id)):
+        raise HTTPException(status_code=409, detail="Credential is already registered or does not match")
+    attachment = credential_data.get("authenticatorAttachment")
+    if attachment not in {"platform", "cross-platform"}:
+        attachment = None
+    try:
+        aaguid = UUID(verified.aaguid)
+    except (ValueError, TypeError):
+        aaguid = None
+    response_data = credential_data.get("response", {})
+    transports = response_data.get("transports", []) if isinstance(response_data, dict) else []
+    device = _get_or_create_device(db, user, request, now, count_login=False)
+    is_additional_passkey = db.scalar(
+        select(Credential.id).where(Credential.user_id == user.id, Credential.status == "active").limit(1)
+    ) is not None
+    db.add(
+        Credential(
+            id=uuid4(),
+            user_id=user.id,
+            registered_device_id=device.id,
+            credential_id=credential_id,
+            public_key=verified.credential_public_key,
+            sign_count=verified.sign_count,
+            transports=transports if isinstance(transports, list) else [],
+            aaguid=aaguid,
+            attachment=attachment,
+            credential_device_type=verified.credential_device_type.value,
+            backup_eligible=verified.credential_device_type.value == "multiDevice",
+            backup_state=verified.credential_backed_up,
+            attestation_format=verified.fmt,
+            nickname="My passkey",
+            status="active",
+        )
+    )
+    user.status = "active"
+    challenge.used_at = now
+    if is_additional_passkey:
+        db.add(
+            SecurityAlert(
+                id=uuid4(),
+                user_id=user.id,
+                type="passkey_added",
+                severity="info",
+                message="A new passkey was added to your account.",
+            )
+        )
+    recovery_code_once = None
+    unused_recovery_code = db.scalar(
+        select(RecoveryCode.id).where(RecoveryCode.user_id == user.id, RecoveryCode.used_at.is_(None)).limit(1)
+    )
+    if unused_recovery_code is None:
+        recovery_code_once = secrets.token_urlsafe(18)
+        db.add(RecoveryCode(id=uuid4(), user_id=user.id, code_hash=hash_secret(recovery_code_once)))
+    _audit(db, user.id, "passkey_registered", "credential", credential_id, request)
+    db.commit()
+    return {"success": True, "message": "Passkey registered successfully", "recovery_code": recovery_code_once}
+
+
+@router.post("/passkey/add/options", summary="Generate options for an additional passkey")
+def add_passkey_options(
+    request: Request,
+    auth: AuthenticatedUser = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    return _create_registration_options(auth.user, request, db)
+
+
+@router.post("/passkey/add/verify", summary="Verify an additional passkey")
+def add_passkey_verify(
+    payload: RegisterVerifyRequest,
+    request: Request,
+    auth: AuthenticatedUser = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    if payload.user_id != auth.user.id:
+        raise HTTPException(status_code=403, detail="Passkey must belong to the authenticated user")
+    return registration_verify(payload, request, db)
+
+
+@router.post("/recovery", summary="Use a one-time recovery code to register a new passkey")
+def recover_account(payload: RecoveryRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, object]:
+    user = db.scalar(select(User).where((User.username == payload.username) | (User.email == payload.username)))
+    if user is None or user.status in {"locked", "disabled"}:
+        raise HTTPException(status_code=400, detail="Recovery could not be completed")
+    active_passkey = db.scalar(select(Credential.id).where(Credential.user_id == user.id, Credential.status == "active").limit(1))
+    if active_passkey is not None:
+        raise HTTPException(status_code=409, detail="Account already has an active passkey; use normal sign-in")
+    recovery_code = db.scalar(
+        select(RecoveryCode)
+        .where(RecoveryCode.user_id == user.id, RecoveryCode.code_hash == hash_secret(payload.code), RecoveryCode.used_at.is_(None))
+        .with_for_update()
+    )
+    if recovery_code is None:
+        raise HTTPException(status_code=400, detail="Recovery could not be completed")
+    recovery_code.used_at = datetime.now(timezone.utc)
+    _audit(db, user.id, "recovery_code_used", "recovery_code", str(recovery_code.id), request)
+    options = _create_registration_options(user, request, db)
+    return {"success": True, "user_id": str(user.id), "options": options, "message": "Recovery code accepted. Register a new passkey; no session has been created."}
+
+
+@router.post("/passkey/login/options", summary="Generate passkey authentication options")
+def login_options(payload: LoginOptionsRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, object]:
+    if payload.user_id is not None:
+        user = db.get(User, payload.user_id)
+    else:
+        user = db.scalar(select(User).where((User.username == payload.username) | (User.email == payload.username)))
+    if user is None:
+        raise HTTPException(status_code=404, detail="USER_NOT_FOUND")
+    if user.status != "active":
+        raise HTTPException(status_code=403, detail="USER_LOCKED")
+    credentials = db.scalars(
+        select(Credential).where(Credential.user_id == user.id, Credential.status == "active")
+    ).all()
+    if not credentials:
+        raise HTTPException(status_code=400, detail="No active passkeys are registered")
+
+    options = generate_authentication_options(
+        rp_id=get_settings().rp_id,
+        challenge=secrets.token_bytes(32),
+        timeout=60000,
+        allow_credentials=[
+            PublicKeyCredentialDescriptor(id=base64url_to_bytes(row.credential_id)) for row in credentials
+        ],
+        user_verification=UserVerificationRequirement.REQUIRED,
+    )
+    option_data = json.loads(options_to_json(options))
+    db.add(
+        WebauthnChallenge(
+            id=uuid4(),
+            user_id=user.id,
+            challenge=option_data["challenge"],
+            type="authentication",
+            ip_address=client_ip(request),
+            expires_at=datetime.now(timezone.utc) + CHALLENGE_TTL,
+        )
+    )
+    db.commit()
+    return option_data
+
+
+@router.post("/passkey/login/verify", response_model=LoginVerifyResponse, summary="Verify passkey and apply risk decision")
+def login_verify(payload: LoginVerifyRequest, request: Request, db: Session = Depends(get_db)) -> LoginVerifyResponse:
+    if payload.user_id is not None:
+        user = db.get(User, payload.user_id)
+    else:
+        user = db.scalar(select(User).where((User.username == payload.username) | (User.email == payload.username)))
+    if user is None:
+        raise HTTPException(status_code=404, detail="USER_NOT_FOUND")
+    if user.status != "active":
+        raise HTTPException(status_code=403, detail="USER_LOCKED")
+    credential_data = payload.credential.model_dump(by_alias=True)
+    if payload.credential.id != payload.credential.rawId:
+        raise HTTPException(status_code=400, detail="INVALID_CREDENTIAL")
+    challenge_text, challenge_bytes = _challenge_value(credential_data)
+    challenge = db.scalar(
+        select(WebauthnChallenge)
+        .where(WebauthnChallenge.challenge == challenge_text)
+        .with_for_update()
+    )
+    now = datetime.now(timezone.utc)
+    if challenge is None or challenge.type != "authentication" or challenge.user_id != user.id:
+        raise HTTPException(status_code=400, detail="INVALID_CHALLENGE")
+    if challenge.used_at is not None:
+        raise HTTPException(status_code=400, detail="CHALLENGE_ALREADY_USED")
+    if challenge.expires_at <= now:
+        raise HTTPException(status_code=400, detail="CHALLENGE_EXPIRED")
+
+    try:
+        credential_id = bytes_to_base64url(base64url_to_bytes(payload.credential.rawId))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="INVALID_CREDENTIAL") from exc
+    credential = db.scalar(
+        select(Credential).where(
+            Credential.credential_id == credential_id,
+            Credential.user_id == user.id,
+            Credential.status == "active",
+        )
+    )
+    if credential is None:
+        raise HTTPException(status_code=401, detail="CREDENTIAL_REVOKED_OR_UNKNOWN")
+
+    settings = get_settings()
+    if payload.demo_risk_scenario is not None and not settings.mock_ai_enabled:
+        raise HTTPException(status_code=400, detail="Demo risk override is disabled")
+
+    response_data = credential_data.get("response", {})
+    user_handle = response_data.get("userHandle") if isinstance(response_data, dict) else None
+    if user_handle:
+        try:
+            matches_user = base64url_to_bytes(user_handle) == user.webauthn_user_id
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="INVALID_CREDENTIAL") from exc
+        if not matches_user:
+            raise HTTPException(status_code=401, detail="INVALID_CREDENTIAL")
+
+    challenge.used_at = now
+    db.commit()
+    try:
+        verified = verify_authentication_response(
+            credential=credential_data,
+            expected_challenge=challenge_bytes,
+            expected_origin=get_settings().origin,
+            expected_rp_id=get_settings().rp_id,
+            credential_public_key=credential.public_key,
+            credential_current_sign_count=credential.sign_count,
+            require_user_verification=True,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="INVALID_SIGNATURE") from exc
+
+    credential.sign_count = verified.new_sign_count
+    credential.last_used_at = now
+    user.last_login_at = now
+    ip_address = client_ip(request)
+    demo_ip = {"LOW": "127.0.0.1", "MEDIUM": "192.168.1.20", "HIGH": "203.0.113.77"}.get(
+        payload.demo_risk_scenario
+    )
+    device = _get_or_create_device(db, user, request, now, count_login=True)
+    attempt = LoginAttempt(
+        id=uuid4(),
+        user_id=user.id,
+        username_input=user.username,
+        method="passkey",
+        status="pending",
+        credential_id=credential.id,
+        device_id=device.id,
+        ip_address=demo_ip or ip_address,
+        user_agent=request.headers.get("user-agent", "unknown"),
+        is_simulated=payload.demo_risk_scenario is not None,
+    )
+    db.add(attempt)
+    db.flush()
+
+    context: dict[str, object] = {
+        "user_id": str(user.id),
+        "credential_id": credential.credential_id,
+        "device_id": str(device.id),
+        "ip_address": attempt.ip_address,
+        "user_agent": attempt.user_agent,
+        "location": None,
+        "login_time": now.isoformat(),
+        "demo_scenario": payload.demo_risk_scenario,
+    }
+    result = get_risk_engine(settings.mock_ai_enabled).evaluate(context)
+    active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
+    active_policy_id = db.scalar(select(RiskPolicy.id).where(RiskPolicy.is_active.is_(True)).limit(1))
+    db.add(
+        RiskAssessment(
+            id=uuid4(),
+            login_attempt_id=attempt.id,
+            model_id=active_model_id,
+            policy_id=active_policy_id,
+            risk_score=result.score,
+            risk_level=result.level.lower(),
+            decision={"ALLOW": "allow", "STEP_UP": "step_up", "BLOCK": "deny"}[result.action],
+            features=context,
+            explanation={"summary": result.explanation, "engine": "MOCK AI"},
+        )
+    )
+    attempt.status = {"ALLOW": "success", "STEP_UP": "step_up_required", "BLOCK": "blocked"}[result.action]
+    attempt.completed_at = now
+    _audit(db, user.id, "passkey_login_risk_evaluated", "login_attempt", str(attempt.id), request)
+
+    if result.action == "ALLOW":
+        session, token = _new_session(db, user, attempt, credential, result.level, request, False)
+        db.commit()
+        return LoginVerifyResponse(
+            success=True, authentication="verified", risk_score=result.score,
+            risk_level="LOW", action="ALLOW", session_id=session.id, access_token=token,
+            message="FIDO2 verified; risk allows login.", role=user.role,
+        )
+
+    if result.action == "STEP_UP":
+        otp = f"{secrets.randbelow(1_000_000):06d}"
+        challenge_row = StepUpChallenge(
+            id=uuid4(),
+            login_attempt_id=attempt.id,
+            user_id=user.id,
+            method="email_otp",
+            code_hash=hash_secret(otp),
+            expires_at=now + timedelta(seconds=get_settings().step_up_otp_ttl_seconds),
+        )
+        db.add(challenge_row)
+        db.commit()
+        return LoginVerifyResponse(
+            success=False, authentication="verified", risk_score=result.score,
+            risk_level="MEDIUM", action="STEP_UP", step_up_required=True,
+            step_up_challenge_id=challenge_row.id,
+            demo_otp=otp if get_settings().mock_ai_enabled else None,
+            message="FIDO2 verified; complete the additional OTP check.", role=user.role,
+        )
+
+    assessment = db.scalar(select(RiskAssessment).where(RiskAssessment.login_attempt_id == attempt.id))
+    db.add(
+        SecurityAlert(
+            id=uuid4(),
+            user_id=user.id,
+            risk_assessment_id=assessment.id if assessment else None,
+            type="high_risk_login",
+            severity="critical",
+            message="A passkey login was blocked by the demo risk engine.",
+        )
+    )
+    _audit(db, user.id, "high_risk_login_blocked", "login_attempt", str(attempt.id), request)
+    db.commit()
+    return LoginVerifyResponse(
+        success=False, authentication="verified", risk_score=result.score,
+        risk_level="HIGH", action="BLOCK", message="FIDO2 verified; risk policy blocked the login.",
+    )
+
+
+@router.post("/step-up/verify", response_model=SessionResponse, summary="Verify OTP and create the session")
+def verify_step_up(
+    payload: StepUpVerifyRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> SessionResponse:
+    challenge = db.scalar(
+        select(StepUpChallenge).where(StepUpChallenge.id == payload.step_up_challenge_id).with_for_update()
+    )
+    now = datetime.now(timezone.utc)
+    if challenge is None or challenge.status != "pending":
+        raise HTTPException(status_code=400, detail="STEP_UP_REQUIRED")
+    if challenge.expires_at <= now:
+        challenge.status = "expired"
+        db.commit()
+        raise HTTPException(status_code=400, detail="STEP_UP_EXPIRED")
+    if challenge.attempts >= challenge.max_attempts:
+        challenge.status = "failed"
+        db.commit()
+        raise HTTPException(status_code=429, detail="Too many OTP attempts")
+    if not secrets.compare_digest(challenge.code_hash, hash_secret(payload.code)):
+        challenge.attempts += 1
+        if challenge.attempts >= challenge.max_attempts:
+            challenge.status = "failed"
+        db.commit()
+        raise HTTPException(status_code=401, detail="INVALID_OTP")
+
+    attempt = db.get(LoginAttempt, challenge.login_attempt_id)
+    user = db.get(User, challenge.user_id)
+    if attempt is None or user is None:
+        raise HTTPException(status_code=404, detail="Login attempt or user was not found")
+    credential = db.get(Credential, attempt.credential_id) if attempt.credential_id else None
+    if credential is None:
+        raise HTTPException(status_code=404, detail="Credential was not found")
+    challenge.status = "verified"
+    challenge.verified_at = now
+    attempt.status = "success"
+    attempt.completed_at = now
+    session, token = _new_session(db, user, attempt, credential, "MEDIUM", request, True)
+    _audit(db, user.id, "step_up_verified", "login_attempt", str(attempt.id), request)
+    db.commit()
+    return SessionResponse(success=True, session_id=session.id, access_token=token, step_up_completed=True, role=user.role)
+
+
+@router.post("/passkey/logout", summary="Revoke the current session")
+def logout(
+    payload: LogoutRequest,
+    request: Request,
+    auth: AuthenticatedUser = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    if payload.session_id != auth.session.id:
+        raise HTTPException(status_code=403, detail="You can only revoke your current session here")
+    auth.session.revoked_at = datetime.now(timezone.utc)
+    auth.session.revoked_reason = "user_logout"
+    _audit(db, auth.user.id, "logout", "session", str(auth.session.id), request)
+    db.commit()
+    return {"success": True, "message": "Logout successful"}

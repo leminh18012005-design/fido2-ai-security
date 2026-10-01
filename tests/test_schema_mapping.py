@@ -1,0 +1,32 @@
+import os
+import re
+import sys
+from pathlib import Path
+
+os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://postgres:validation-only@localhost:5432/fidofinal_db")
+os.environ.setdefault("SESSION_SECRET", "local-validation-secret-not-for-use")
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+
+from app.database import Base
+import app.models.entities  # noqa: F401 - import registers the declarative mappings
+
+
+def test_sqlalchemy_models_match_all_ddl_tables_and_columns() -> None:
+    sql = (ROOT / "database" / "fidofinal.sql").read_text(encoding="utf-8")
+    declared: dict[str, set[str]] = {}
+    for table, body in re.findall(r"CREATE TABLE\s+(\w+)\s*\((.*?)\n\);", sql, flags=re.I | re.S):
+        columns = set()
+        for line in body.splitlines():
+            match = re.match(r"\s{4}([a-z_][a-z0-9_]*)\s+", line, flags=re.I)
+            if match and match.group(1).lower() != "constraint":
+                columns.add(match.group(1).lower())
+        declared[table.lower()] = columns
+
+    mapped = {
+        table_name: set(table.columns.keys())
+        for table_name, table in Base.metadata.tables.items()
+    }
+    assert mapped.keys() == declared.keys()
+    for table_name, ddl_columns in declared.items():
+        assert mapped[table_name] == ddl_columns, f"Column mismatch in {table_name}"
