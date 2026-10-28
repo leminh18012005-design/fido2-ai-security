@@ -1,6 +1,8 @@
 import axios from 'axios'
 
-export const api = axios.create({ baseURL: import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000' })
+export const api = axios.create({ 
+  baseURL: import.meta.env.VITE_API_URL ?? 'https://fido2-ai-security.onrender.com' 
+})
 
 api.interceptors.request.use((config) => {
   const token = sessionStorage.getItem('session_token')
