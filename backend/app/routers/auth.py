@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from webauthn import (
@@ -53,8 +53,9 @@ from app.schemas.auth import (
     SessionResponse,
     StepUpVerifyRequest,
 )
-from app.security import AuthenticatedUser, create_session_token, get_current_auth, hash_secret
+from app.security import AuthenticatedUser, clear_auth_cookie, create_session_token, get_current_auth, hash_secret, set_auth_cookie
 from app.services.risk_engine import get_risk_engine
+from app.services.account_schema import requires_password_setup
 from app.utils.request import client_ip
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -121,9 +122,9 @@ def _get_or_create_device(db: Session, user: User, request: Request, now: dateti
 def _new_session(
     db: Session,
     user: User,
-    attempt: LoginAttempt,
-    credential: Credential,
-    risk_level: str,
+    attempt: LoginAttempt | None,
+    credential: Credential | None,
+    risk_level: str | None,
     request: Request,
     step_up_completed: bool,
 ) -> tuple[UserSession, str]:
@@ -133,13 +134,13 @@ def _new_session(
     session = UserSession(
         id=uuid4(),
         user_id=user.id,
-        login_attempt_id=attempt.id,
-        device_id=attempt.device_id,
-        credential_id=credential.id,
+        login_attempt_id=attempt.id if attempt else None,
+        device_id=attempt.device_id if attempt else None,
+        credential_id=credential.id if credential else None,
         refresh_token_hash=hash_secret(token),
-        ip_address=attempt.ip_address,
-        user_agent=attempt.user_agent,
-        risk_level=risk_level.lower(),
+        ip_address=attempt.ip_address if attempt else client_ip(request),
+        user_agent=attempt.user_agent if attempt else request.headers.get("user-agent", "unknown"),
+        risk_level=risk_level.lower() if risk_level else None,
         step_up_completed=step_up_completed,
         expires_at=datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes),
     )
@@ -167,7 +168,7 @@ def create_user(payload: CreateUserRequest, request: Request, db: Session = Depe
     db.add(RecoveryCode(id=uuid4(), user_id=user.id, code_hash=hash_secret(recovery_code)))
     _audit(db, user.id, "account_created", "user", str(user.id), request)
     db.commit()
-    return CreateUserResponse(user_id=user.id, username=user.username, recovery_code=recovery_code, message="Account created. Save the one-time recovery code, then register a passkey.")
+    return CreateUserResponse(user_id=user.id, username=user.username, recovery_code=recovery_code, message="Account created. Save the one-time recovery code, then register a passkey.", requires_password_setup=requires_password_setup(db, user.id))
 
 
 @router.post("/passkey/register/options", summary="Generate passkey registration options")
@@ -325,7 +326,7 @@ def registration_verify(payload: RegisterVerifyRequest, request: Request, db: Se
         db.add(RecoveryCode(id=uuid4(), user_id=user.id, code_hash=hash_secret(recovery_code_once)))
     _audit(db, user.id, "passkey_registered", "credential", credential_id, request)
     db.commit()
-    return {"success": True, "message": "Passkey registered successfully", "recovery_code": recovery_code_once}
+    return {"success": True, "message": "Passkey registered successfully", "recovery_code": recovery_code_once, "requires_password_setup": requires_password_setup(db, user.id)}
 
 
 @router.post("/passkey/add/options", summary="Generate options for an additional passkey")
@@ -411,7 +412,7 @@ def login_options(payload: LoginOptionsRequest, request: Request, db: Session = 
 
 
 @router.post("/passkey/login/verify", response_model=LoginVerifyResponse, summary="Verify passkey and apply risk decision")
-def login_verify(payload: LoginVerifyRequest, request: Request, db: Session = Depends(get_db)) -> LoginVerifyResponse:
+def login_verify(payload: LoginVerifyRequest, request: Request, response: Response, db: Session = Depends(get_db)) -> LoginVerifyResponse:
     if payload.user_id is not None:
         user = db.get(User, payload.user_id)
     else:
@@ -536,10 +537,12 @@ def login_verify(payload: LoginVerifyRequest, request: Request, db: Session = De
     if result.action == "ALLOW":
         session, token = _new_session(db, user, attempt, credential, result.level, request, False)
         db.commit()
+        set_auth_cookie(response, token, session.expires_at)
         return LoginVerifyResponse(
             success=True, authentication="verified", risk_score=result.score,
             risk_level="LOW", action="ALLOW", session_id=session.id, access_token=token,
             message="FIDO2 verified; risk allows login.", role=user.role,
+            requires_password_setup=requires_password_setup(db, user.id),
         )
 
     if result.action == "STEP_UP":
@@ -560,6 +563,7 @@ def login_verify(payload: LoginVerifyRequest, request: Request, db: Session = De
             step_up_challenge_id=challenge_row.id,
             demo_otp=otp if get_settings().mock_ai_enabled else None,
             message="FIDO2 verified; complete the additional OTP check.", role=user.role,
+            requires_password_setup=requires_password_setup(db, user.id),
         )
 
     assessment = db.scalar(select(RiskAssessment).where(RiskAssessment.login_attempt_id == attempt.id))
@@ -585,6 +589,7 @@ def login_verify(payload: LoginVerifyRequest, request: Request, db: Session = De
 def verify_step_up(
     payload: StepUpVerifyRequest,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ) -> SessionResponse:
     challenge = db.scalar(
@@ -622,13 +627,15 @@ def verify_step_up(
     session, token = _new_session(db, user, attempt, credential, "MEDIUM", request, True)
     _audit(db, user.id, "step_up_verified", "login_attempt", str(attempt.id), request)
     db.commit()
-    return SessionResponse(success=True, session_id=session.id, access_token=token, step_up_completed=True, role=user.role)
+    set_auth_cookie(response, token, session.expires_at)
+    return SessionResponse(success=True, session_id=session.id, access_token=token, step_up_completed=True, role=user.role, requires_password_setup=requires_password_setup(db, user.id))
 
 
 @router.post("/passkey/logout", summary="Revoke the current session")
 def logout(
     payload: LogoutRequest,
     request: Request,
+    response: Response,
     auth: AuthenticatedUser = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
@@ -638,4 +645,5 @@ def logout(
     auth.session.revoked_reason = "user_logout"
     _audit(db, auth.user.id, "logout", "session", str(auth.session.id), request)
     db.commit()
+    clear_auth_cookie(response)
     return {"success": True, "message": "Logout successful"}

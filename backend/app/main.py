@@ -3,6 +3,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.middleware.sessions import SessionMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import text as sql_text
 from sqlalchemy.exc import SQLAlchemyError
@@ -14,12 +15,22 @@ from app.routers.auth import router as auth_router
 from app.routers.tester import router as tester_router
 from app.routers.user import router as user_router
 from app.routers.admin import router as admin_router
+from app.routers.account import router as account_router
 
 settings = get_settings()
 app = FastAPI(
     title="FIDO2 + AI Risk Assessment",
     description="Passkey authentication with a replaceable risk engine.",
     version="0.1.0",
+)
+
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=settings.session_secret,
+    session_cookie="fido_oauth_state",
+    max_age=600,
+    same_site="lax",
+    https_only=settings.auth_cookie_secure,
 )
 
 app.add_middleware(
@@ -31,6 +42,7 @@ app.add_middleware(
 )
 app.include_router(risk_router)
 app.include_router(auth_router)
+app.include_router(account_router)
 app.include_router(tester_router)
 app.include_router(user_router)
 app.include_router(admin_router)

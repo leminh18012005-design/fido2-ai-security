@@ -14,8 +14,10 @@ import app.models.entities  # noqa: F401 - import registers the declarative mapp
 
 def test_sqlalchemy_models_match_all_ddl_tables_and_columns() -> None:
     sql = (ROOT / "database" / "fidofinal.sql").read_text(encoding="utf-8")
+    migration = (ROOT / "database" / "migrations" / "20261028_01_account_auth_profile.sql").read_text(encoding="utf-8")
+    sql += "\n" + migration
     declared: dict[str, set[str]] = {}
-    for table, body in re.findall(r"CREATE TABLE\s+(\w+)\s*\((.*?)\n\);", sql, flags=re.I | re.S):
+    for table, body in re.findall(r"CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(\w+)\s*\((.*?)\n\);", sql, flags=re.I | re.S):
         columns = set()
         for line in body.splitlines():
             match = re.match(r"\s{4}([a-z_][a-z0-9_]*)\s+", line, flags=re.I)

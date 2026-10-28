@@ -1,5 +1,7 @@
 from functools import lru_cache
+from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,12 +15,33 @@ class Settings(BaseSettings):
     mock_ai_enabled: bool = True
     step_up_otp_ttl_seconds: int = 300
     cors_origins: str = "http://localhost:5173"
+    frontend_url: str = "http://localhost:5173"
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    google_redirect_uri: str | None = None
+    auth_cookie_name: str = "fido_session"
+    auth_cookie_secure: bool = False
+    auth_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    avatar_storage_dir: str = "uploads/avatars"
+    avatar_max_size_bytes: int = 5_242_880
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @model_validator(mode="after")
+    def validate_cookie_settings(self) -> "Settings":
+        if self.auth_cookie_samesite == "none" and not self.auth_cookie_secure:
+            raise ValueError("AUTH_COOKIE_SECURE must be true when AUTH_COOKIE_SAMESITE=none")
+        if self.avatar_max_size_bytes < 1024:
+            raise ValueError("AVATAR_MAX_SIZE_BYTES must be at least 1024")
+        return self
 
     @property
     def allowed_origins(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def google_is_configured(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret and self.google_redirect_uri)
 
 
 @lru_cache

@@ -85,6 +85,8 @@ Open <http://localhost:5173>. WebAuthn requires a secure context; localhost is s
 - Role-protected admin dashboard, user status management, risk policy editing, audit logs, risk feedback and AI model metadata.
 - Tester simulation endpoint/UI and LOW/MEDIUM/HIGH login demo override, both clearly labeled mock.
 - Responsive sign-in/register/security pages using the browser's real `@simplewebauthn/browser` calls.
+- Password sign-up/sign-in, account profile editing, and sanitized avatar uploads are implemented behind an additive database migration. Google OIDC endpoints are implemented and stay hidden in the UI until credentials are configured.
+- Account/session setup, Google OAuth configuration, HTTPS/mobile passkey requirements, and avatar storage limitations are documented in [docs/account-authentication.md](docs/account-authentication.md).
 - Optional idempotent metadata seed script. It never makes fake passkeys or creates tables.
 
 Verified on this machine: PostgreSQL connection and database health, 16-table schema mapping, metadata seed and repeat seed, 12 backend tests, Python compilation, and frontend production build. Complete first-time passkey registration and browser authentication with a real authenticator from the app at <http://localhost:5173>. The risk engine is labeled `DEMO / MOCK AI` until the team's real risk service is connected.

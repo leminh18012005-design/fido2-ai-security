@@ -1,4 +1,5 @@
 from datetime import datetime
+from datetime import date as DateValue
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -7,6 +8,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CHAR,
+    Date,
     DateTime,
     ForeignKey,
     Identity,
@@ -39,6 +41,28 @@ class User(Base):
     failed_attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
+
+
+class UserAccountExtension(Base):
+    """Additive account methods and profile data; legacy users need no backfill."""
+
+    __tablename__ = "user_account_extensions"
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    password_hash: Mapped[str | None] = mapped_column(Text)
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True)
+    google_picture_url: Mapped[str | None] = mapped_column(Text)
+    avatar_key: Mapped[str | None] = mapped_column(String(64))
+    birth_date: Mapped[DateValue | None] = mapped_column(Date)
+    gender: Mapped[str | None] = mapped_column(String(32))
+    country: Mapped[str | None] = mapped_column(String(100))
+    city: Mapped[str | None] = mapped_column(String(100))
+    bio: Mapped[str | None] = mapped_column(String(500))
+    contact_email: Mapped[str | None] = mapped_column(String(255))
+    phone: Mapped[str | None] = mapped_column(String(32))
+    phone_verified: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
 
@@ -150,7 +174,7 @@ class LoginAttempt(Base):
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     username_input: Mapped[str | None] = mapped_column(String(255))
-    method: Mapped[str] = mapped_column(db_enum("auth_method", "passkey", "email_otp", "recovery_code"), server_default="passkey", nullable=False)
+    method: Mapped[str] = mapped_column(db_enum("auth_method", "passkey", "email_otp", "recovery_code", "password", "google"), server_default="passkey", nullable=False)
     status: Mapped[str] = mapped_column(db_enum("attempt_status", "pending", "success", "failed", "step_up_required", "blocked"), server_default="pending", nullable=False)
     credential_id: Mapped[UUID | None] = mapped_column(ForeignKey("credentials.id", ondelete="SET NULL"))
     device_id: Mapped[UUID | None] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"))

@@ -15,6 +15,7 @@ class CreateUserResponse(BaseModel):
     username: str
     recovery_code: str
     message: str
+    requires_password_setup: bool = False
 
 
 class UserIdRequest(BaseModel):
@@ -92,6 +93,7 @@ class LoginVerifyResponse(BaseModel):
     demo_otp: str | None = None
     message: str
     role: Literal["user", "admin"] | None = None
+    requires_password_setup: bool = False
 
 
 class LogoutRequest(BaseModel):
@@ -114,3 +116,4 @@ class SessionResponse(BaseModel):
     access_token: str
     step_up_completed: bool
     role: Literal["user", "admin"]
+    requires_password_setup: bool = False

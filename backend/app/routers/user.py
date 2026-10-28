@@ -1,7 +1,10 @@
 from datetime import datetime, timezone
+from datetime import date
+from pathlib import Path
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Response
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -17,6 +20,11 @@ from app.models.entities import (
 )
 from app.security import AuthenticatedUser, get_current_auth
 from app.utils.request import client_ip
+from app.models.entities import UserAccountExtension
+from app.schemas.account import ProfileUpdateRequest
+from app.services.account_schema import require_account_schema, requires_password_setup
+from app.services.avatar_storage import InvalidAvatar, avatar_path, delete_avatar, save_avatar
+from app.config import get_settings
 
 router = APIRouter(tags=["user security"])
 
@@ -35,7 +43,7 @@ def _audit(db: Session, actor_id: UUID, action: str, entity_type: str, entity_id
 
 
 @router.get("/auth/me", summary="Get the authenticated user profile")
-def current_user(auth: AuthenticatedUser = Depends(get_current_auth)) -> dict[str, object]:
+def current_user(auth: AuthenticatedUser = Depends(get_current_auth), db: Session = Depends(get_db)) -> dict[str, object]:
     user = auth.user
     return {
         "id": str(user.id),
@@ -44,7 +52,115 @@ def current_user(auth: AuthenticatedUser = Depends(get_current_auth)) -> dict[st
         "display_name": user.display_name,
         "role": user.role,
         "status": user.status,
+        "session_id": str(auth.session.id),
+        "requires_password_setup": requires_password_setup(db, user.id),
     }
+
+
+def _age(birth_date: date | None) -> int | None:
+    if birth_date is None:
+        return None
+    today = date.today()
+    return today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))
+
+
+def _profile_data(user, extension: UserAccountExtension | None) -> dict[str, object]:
+    return {
+        "id": str(user.id), "username": user.username, "email": user.email,
+        "display_name": user.display_name, "role": user.role,
+        "contact_email": extension.contact_email if extension else None,
+        "birth_date": extension.birth_date.isoformat() if extension and extension.birth_date else None,
+        "age": _age(extension.birth_date if extension else None),
+        "gender": extension.gender if extension else None,
+        "country": extension.country if extension else None,
+        "city": extension.city if extension else None, "bio": extension.bio if extension else None,
+        "phone": extension.phone if extension else None,
+        "phone_verified": bool(extension.phone_verified) if extension else False,
+        "avatar_url": "/profile/avatar" if extension and extension.avatar_key else None,
+        "google_linked": bool(extension and extension.google_sub),
+    }
+
+
+@router.get("/profile")
+def get_profile(auth: AuthenticatedUser = Depends(get_current_auth), db: Session = Depends(get_db)) -> dict[str, object]:
+    require_account_schema(db)
+    extension = db.get(UserAccountExtension, auth.user.id)
+    data = _profile_data(auth.user, extension)
+    data["requires_password_setup"] = requires_password_setup(db, auth.user.id)
+    return data
+
+
+@router.patch("/profile")
+def update_profile(payload: ProfileUpdateRequest, request: Request, auth: AuthenticatedUser = Depends(get_current_auth), db: Session = Depends(get_db)) -> dict[str, object]:
+    require_account_schema(db)
+    extension = db.get(UserAccountExtension, auth.user.id)
+    if extension is None:
+        extension = UserAccountExtension(user_id=auth.user.id)
+        db.add(extension)
+    values = payload.model_dump(exclude_unset=True)
+    if "display_name" in values:
+        auth.user.display_name = values.pop("display_name").strip()
+    if "contact_email" in values and values["contact_email"] is not None:
+        values["contact_email"] = str(values["contact_email"]).lower()
+    if "phone" in values and values["phone"] != extension.phone:
+        extension.phone_verified = False
+    for key, value in values.items():
+        setattr(extension, key, value)
+    extension.updated_at = datetime.now(timezone.utc)
+    _audit(db, auth.user.id, "profile_updated", "user", str(auth.user.id), request)
+    db.commit()
+    return _profile_data(auth.user, extension)
+
+
+@router.post("/profile/avatar")
+async def upload_profile_avatar(request: Request, file: UploadFile = File(...), auth: AuthenticatedUser = Depends(get_current_auth), db: Session = Depends(get_db)) -> dict[str, object]:
+    require_account_schema(db)
+    raw = await file.read(get_settings().avatar_max_size_bytes + 1)
+    await file.close()
+    try:
+        new_key = save_avatar(raw)
+    except InvalidAvatar as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    extension = db.get(UserAccountExtension, auth.user.id)
+    if extension is None:
+        extension = UserAccountExtension(user_id=auth.user.id)
+        db.add(extension)
+    old_key = extension.avatar_key
+    extension.avatar_key = new_key
+    extension.updated_at = datetime.now(timezone.utc)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        delete_avatar(new_key)
+        raise
+    delete_avatar(old_key)
+    return {"success": True, "avatar_url": "/profile/avatar"}
+
+
+@router.get("/profile/avatar")
+def get_profile_avatar(auth: AuthenticatedUser = Depends(get_current_auth), db: Session = Depends(get_db)):
+    require_account_schema(db)
+    extension = db.get(UserAccountExtension, auth.user.id)
+    path = avatar_path(extension.avatar_key if extension else None)
+    if path is None or not path.is_file():
+        raise HTTPException(status_code=404, detail="AVATAR_NOT_FOUND")
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "private, max-age=300"})
+
+
+@router.delete("/profile/avatar")
+def remove_profile_avatar(request: Request, auth: AuthenticatedUser = Depends(get_current_auth), db: Session = Depends(get_db)) -> dict[str, bool]:
+    require_account_schema(db)
+    extension = db.get(UserAccountExtension, auth.user.id)
+    if extension is None or extension.avatar_key is None:
+        return {"success": True}
+    old_key = extension.avatar_key
+    extension.avatar_key = None
+    extension.updated_at = datetime.now(timezone.utc)
+    _audit(db, auth.user.id, "profile_avatar_removed", "user", str(auth.user.id), request)
+    db.commit()
+    delete_avatar(old_key)
+    return {"success": True}
 
 
 @router.get("/dashboard", summary="Get summary counts for the current user")

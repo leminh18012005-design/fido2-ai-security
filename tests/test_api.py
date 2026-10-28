@@ -26,6 +26,13 @@ def test_required_auth_and_risk_contract_routes_are_documented() -> None:
         "/auth/passkey/login/options",
         "/auth/passkey/login/verify",
         "/auth/passkey/logout",
+        "/auth/password/register",
+        "/auth/password/login",
+        "/auth/password/change",
+        "/auth/google/start",
+        "/auth/google/callback",
+        "/profile",
+        "/profile/avatar",
         "/risk/evaluate",
     }
     assert expected.issubset(paths)

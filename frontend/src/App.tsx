@@ -16,6 +16,7 @@ type RiskResult = {
   demo_otp?: string
   role?: 'user' | 'admin'
   message: string
+  requires_password_setup?: boolean
 }
 
 type SimulationResult = {
@@ -28,9 +29,22 @@ type SimulationResult = {
 }
 
 function errorMessage(error: unknown): string {
+  const messages: Record<string, string> = {
+    ACCOUNT_MIGRATION_REQUIRED: 'Cần áp dụng migration tài khoản trước khi dùng chức năng này.',
+    GOOGLE_LOGIN_NOT_CONFIGURED: 'Đăng nhập Google chưa được cấu hình trên máy chủ.',
+    GOOGLE_AUTHENTICATION_FAILED: 'Không thể xác thực với Google. Hãy thử lại.',
+    GOOGLE_EMAIL_NOT_VERIFIED: 'Google chưa xác minh địa chỉ email này.',
+    GOOGLE_LINK_SESSION_REQUIRED: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi liên kết Google.',
+    ACCOUNT_LINK_REQUIRED_SIGN_IN_WITH_EXISTING_METHOD: 'Tài khoản đã tồn tại. Hãy đăng nhập bằng phương thức hiện có rồi liên kết Google trong Hồ sơ.',
+    GOOGLE_EMAIL_BELONGS_TO_ANOTHER_ACCOUNT: 'Email Google này đang thuộc tài khoản khác.',
+    GOOGLE_ACCOUNT_ALREADY_LINKED: 'Tài khoản Google này đã liên kết với người dùng khác.',
+    EMAIL_VERIFICATION_REQUIRED: 'Cần xác minh email trước khi tiếp tục.',
+    PASSWORD_SETUP_REQUIRED: 'Hãy thiết lập mật khẩu trong mục Hồ sơ trước khi tiếp tục.',
+    CSRF_ORIGIN_REJECTED: 'Yêu cầu bị từ chối do nguồn gửi không hợp lệ. Tải lại trang rồi thử lại.',
+  }
   if (axios.isAxiosError(error)) {
     const detail: unknown = error.response?.data?.detail ?? error.response?.data?.message
-    if (typeof detail === 'string') return detail
+    if (typeof detail === 'string') return messages[detail] ?? detail
     if (Array.isArray(detail)) return detail.map((item) => item.msg ?? 'Invalid request').join('; ')
     return error.message
   }
@@ -40,6 +54,10 @@ function errorMessage(error: unknown): string {
 export default function App() {
   const [path, setPath] = useState(window.location.pathname)
   const [mode, setMode] = useState<'login' | 'register'>('login')
+  const [method, setMethod] = useState<'passkey' | 'password'>('password')
+  const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
   const [displayName, setDisplayName] = useState('')
@@ -52,6 +70,17 @@ export default function App() {
   const [message, setMessage] = useState('Ready when you are.')
   const [busy, setBusy] = useState(false)
   const [activeSession, setActiveSession] = useState(sessionStorage.getItem('session_id') ?? '')
+  const [successPopup, setSuccessPopup] = useState('')
+  const [googleAvailable, setGoogleAvailable] = useState(false)
+  const [requiresPasswordSetup, setRequiresPasswordSetup] = useState(false)
+
+  function showSuccess(text: string) {
+    if (import.meta.env.VITE_SUCCESS_DIALOG_ENABLED !== 'false') setSuccessPopup(text)
+  }
+
+  useEffect(() => {
+    api.get('/auth/features').then((response) => setGoogleAvailable(Boolean(response.data.google))).catch(() => setGoogleAvailable(false))
+  }, [])
 
   useEffect(() => {
     const onPopState = () => setPath(window.location.pathname)
@@ -59,12 +88,56 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
+  useEffect(() => {
+    if (window.location.pathname !== '/auth/callback') return
+    api.get('/auth/me').then((response) => {
+      if (response.data.session_id) {
+        sessionStorage.setItem('session_id', response.data.session_id)
+        setActiveSession(response.data.session_id)
+      }
+      const needsSetup = Boolean(response.data.requires_password_setup)
+      setRequiresPasswordSetup(needsSetup)
+      const target = needsSetup ? '/profile' : response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard'
+      window.history.replaceState({}, '', target)
+      setPath(target)
+      showSuccess(new URLSearchParams(window.location.search).get('linked') ? 'Google đã được liên kết với tài khoản.' : 'Đăng nhập Google thành công.')
+    }).catch((error) => { window.history.replaceState({}, '', '/login'); setPath('/login'); setMessage(errorMessage(error)) })
+  }, [])
+
+  useEffect(() => {
+    if (!activeSession) return
+    api.get('/auth/me').then((response) => {
+      const needsSetup = Boolean(response.data.requires_password_setup)
+      setRequiresPasswordSetup(needsSetup)
+      if (needsSetup && path !== '/profile') {
+        window.history.replaceState({}, '', '/profile')
+        setPath('/profile')
+      }
+    }).catch(() => undefined)
+  }, [activeSession])
+
+  useEffect(() => {
+    if (requiresPasswordSetup && path !== '/profile' && path !== '/login') {
+      window.history.replaceState({}, '', '/profile')
+      setPath('/profile')
+    }
+  }, [requiresPasswordSetup, path])
+
   function navigate(nextPath: string) {
+    if (requiresPasswordSetup && nextPath !== '/profile' && nextPath !== '/login') nextPath = '/profile'
     window.history.pushState({}, '', nextPath)
     setPath(nextPath)
   }
 
+  function passkeyEnvironmentError(): string | null {
+    if (!window.isSecureContext) return 'Passkeys require HTTPS on a trusted domain. localhost is secure only on this device.'
+    if (!('PublicKeyCredential' in window)) return 'This browser does not expose WebAuthn. Try an updated browser that supports passkeys.'
+    return null
+  }
+
   async function registerPasskey() {
+    const environmentError = passkeyEnvironmentError()
+    if (environmentError) { setMessage(environmentError); return }
     setBusy(true)
     setMessage('Creating your account...')
     setResult(null)
@@ -84,6 +157,7 @@ export default function App() {
       if (verified.data.recovery_code) setRecoveryCode(verified.data.recovery_code)
       setMode('login')
       setMessage('Passkey registered successfully. You can sign in now.')
+      showSuccess('Đăng ký Passkey thành công.')
     } catch (error) {
       setMessage(errorMessage(error))
     } finally {
@@ -92,6 +166,8 @@ export default function App() {
   }
 
   async function loginWithPasskey() {
+    const environmentError = passkeyEnvironmentError()
+    if (environmentError) { setMessage(environmentError); return }
     setBusy(true)
     setMessage('Preparing passkey authentication...')
     setResult(null)
@@ -107,7 +183,10 @@ export default function App() {
         sessionStorage.setItem('session_token', response.data.access_token)
         sessionStorage.setItem('session_id', response.data.session_id)
         setActiveSession(response.data.session_id)
-        navigate(response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard')
+        const needsSetup = Boolean(response.data.requires_password_setup)
+        setRequiresPasswordSetup(needsSetup)
+        navigate(needsSetup ? '/profile' : response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard')
+        showSuccess('Đăng nhập bằng Passkey thành công.')
       }
       if (response.data.step_up_challenge_id) setStepUpId(response.data.step_up_challenge_id)
     } catch (error) {
@@ -115,6 +194,24 @@ export default function App() {
     } finally {
       setBusy(false)
     }
+  }
+
+  async function submitPassword() {
+    setBusy(true)
+    try {
+      const response = mode === 'register'
+        ? await api.post('/auth/password/register', { username, email, display_name: displayName, password, confirm_password: confirmPassword })
+        : await api.post('/auth/password/login', { identifier: username, password })
+      const data = response.data
+      if (data.access_token) sessionStorage.setItem('session_token', data.access_token)
+      sessionStorage.setItem('session_id', data.session_id)
+      setActiveSession(data.session_id)
+      setRequiresPasswordSetup(Boolean(data.requires_password_setup))
+      showSuccess(mode === 'register' ? 'Tạo tài khoản thành công.' : 'Đăng nhập thành công.')
+      const target = data.requires_password_setup ? '/profile' : data.role === 'admin' ? '/admin/dashboard' : '/dashboard'
+      navigate(target)
+    } catch (error) { setMessage(errorMessage(error)) }
+    finally { setBusy(false) }
   }
 
   async function verifyOtp() {
@@ -126,10 +223,13 @@ export default function App() {
       sessionStorage.setItem('session_token', token)
       sessionStorage.setItem('session_id', sessionId)
       setActiveSession(sessionId)
+      const needsSetup = Boolean(response.data.requires_password_setup)
+      setRequiresPasswordSetup(needsSetup)
       setStepUpId('')
       setOtp('')
       setMessage('Additional verification complete. Session created.')
-      navigate(response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard')
+      navigate(needsSetup ? '/profile' : response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard')
+      showSuccess('Xác minh bổ sung thành công.')
     } catch (error) {
       setMessage(errorMessage(error))
     } finally {
@@ -145,6 +245,7 @@ export default function App() {
       sessionStorage.removeItem('session_token')
       sessionStorage.removeItem('session_id')
       setActiveSession('')
+      setRequiresPasswordSetup(false)
       setMessage('Session revoked. You are signed out.')
       navigate('/login')
     } catch (error) {
@@ -157,9 +258,9 @@ export default function App() {
   if (path === '/tester/simulation') return <TesterPanel onBack={() => navigate('/login')} />
   if (path === '/recovery') return <RecoveryPanel onBack={() => navigate('/login')} />
   if (path === '/admin/setup') return <AdminSetupPanel onBack={() => navigate('/login')} />
-  if (path.startsWith('/admin/')) return <AdminConsole path={path} onNavigate={navigate} onSignOut={logout} />
+  if (path.startsWith('/admin/')) return <><AdminConsole path={path} onNavigate={navigate} onSignOut={logout} />{successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}</>
   if (['/dashboard', '/passkeys', '/devices', '/sessions', '/security', '/alerts', '/profile'].includes(path)) {
-    return <UserConsole path={path} onNavigate={navigate} onSignOut={logout} />
+    return <><UserConsole path={path} onNavigate={navigate} onSignOut={logout} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={() => setRequiresPasswordSetup(false)} />{successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}</>
   }
 
   const riskClass = result?.risk_level.toLowerCase() ?? ''
@@ -185,14 +286,18 @@ export default function App() {
 
         <section className="auth-column">
           <div className="auth-card">
-            <div className="card-heading"><div><div className="section-kicker">SECURE ACCESS</div><h2>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h2><p>{mode === 'login' ? 'Use your passkey to continue.' : 'Set up your account and register a real passkey.'}</p></div><div className="shield-icon">✳</div></div>
-            <div className="mode-tabs" role="tablist" aria-label="Authentication mode"><button className={mode === 'login' ? 'selected' : ''} onClick={() => { setMode('login'); setMessage('Ready when you are.') }} role="tab" aria-selected={mode === 'login'}>Sign in</button><button className={mode === 'register' ? 'selected' : ''} onClick={() => { setMode('register'); setMessage('Create an account, then add a passkey.') }} role="tab" aria-selected={mode === 'register'}>Register</button></div>
-            <form className="auth-form" onSubmit={(event) => { event.preventDefault(); void (mode === 'login' ? loginWithPasskey() : registerPasskey()) }}>
-              <label htmlFor="username">Username</label><input id="username" autoComplete="username webauthn" value={username} onChange={(event) => setUsername(event.target.value)} placeholder="e.g. minh.nguyen" required />
-              {mode === 'login' && <><label htmlFor="riskScenario">Risk scenario <span className="field-hint">DEMO / MOCK AI</span></label><select id="riskScenario" value={demoScenario} onChange={(event) => setDemoScenario(event.target.value)}><option value="">Automatic (localhost → LOW)</option><option value="LOW">LOW · ALLOW</option><option value="MEDIUM">MEDIUM · STEP_UP</option><option value="HIGH">HIGH · BLOCK</option></select></>}
-              {mode === 'register' && <><label htmlFor="email">Email</label><input id="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /><label htmlFor="displayName">Display name</label><input id="displayName" autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Your name" required /></>}
-              <button className="primary-button" type="submit" disabled={busy || (mode === 'login' ? !username : !username || !email || !displayName)}><span>{busy ? 'Please wait…' : mode === 'login' ? 'Continue with passkey' : 'Create account & passkey'}</span><span aria-hidden="true">↗</span></button>
+            <div className="card-heading"><div><div className="section-kicker">SECURE ACCESS</div><h2>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h2><p>{mode === 'login' ? method === 'password' ? 'Sign in with your username or email and password.' : 'Use your passkey to continue.' : 'Create an account with a password or passkey.'}</p></div><div className="shield-icon">✳</div></div>
+            <div className="mode-tabs" role="tablist" aria-label="Authentication mode"><button className={mode === 'login' ? 'selected' : ''} onClick={() => setMode('login')} role="tab" aria-selected={mode === 'login'}>Sign in</button><button className={mode === 'register' ? 'selected' : ''} onClick={() => setMode('register')} role="tab" aria-selected={mode === 'register'}>Register</button></div>
+            <div className="mode-tabs" role="tablist" aria-label="Sign-in method"><button className={method === 'password' ? 'selected' : ''} onClick={() => setMethod('password')} role="tab" aria-selected={method === 'password'}>Username / Email + Password</button><button className={method === 'passkey' ? 'selected' : ''} onClick={() => setMethod('passkey')} role="tab" aria-selected={method === 'passkey'}>Passkey</button></div>
+            <form className="auth-form" onSubmit={(event) => { event.preventDefault(); void (method === 'password' ? submitPassword() : mode === 'login' ? loginWithPasskey() : registerPasskey()) }}>
+              <label htmlFor="username">{mode === 'login' ? 'Username or email' : 'Username'}</label><input id="username" autoComplete="username webauthn" value={username} onChange={(event) => setUsername(event.target.value)} placeholder={mode === 'login' ? 'Enter username or email' : 'e.g. minh.nguyen'} required />
+              {mode === 'register' && <><label htmlFor="email">Email</label><input id="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></>}
+              {mode === 'register' && <><label htmlFor="displayName">Display name</label><input id="displayName" autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Your name" required /></>}
+              {method === 'password' && <><label htmlFor="password">Password</label><input id="password" type={showPassword ? 'text' : 'password'} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} minLength={mode === 'register' ? 12 : 1} maxLength={128} required /><button type="button" className="recovery-link" aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}>{showPassword ? 'Hide password' : 'Show password'}</button>{mode === 'register' && <><label htmlFor="confirmPassword">Confirm password</label><input id="confirmPassword" type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={12} maxLength={128} required /></>}</>}
+              {method === 'passkey' && mode === 'login' && <><label htmlFor="riskScenario">Risk scenario <span className="field-hint">DEMO / MOCK AI</span></label><select id="riskScenario" value={demoScenario} onChange={(event) => setDemoScenario(event.target.value)}><option value="">Automatic (localhost → LOW)</option><option value="LOW">LOW · ALLOW</option><option value="MEDIUM">MEDIUM · STEP_UP</option><option value="HIGH">HIGH · BLOCK</option></select></>}
+              <button className="primary-button" type="submit" disabled={busy || (method === 'password' ? !username || !password || (mode === 'register' && (!email || !displayName || !confirmPassword)) : mode === 'login' ? !username : !username || !email || !displayName)}><span>{busy ? 'Please wait…' : method === 'password' ? mode === 'login' ? 'Sign In' : 'Create password account' : mode === 'login' ? 'Continue with passkey' : 'Create account & passkey'}</span><span aria-hidden="true">↗</span></button>
             </form>
+            {googleAvailable && <button className="recovery-link" type="button" onClick={() => { window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/start` }}>Continue with Google</button>}
             <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
             {userId && <div className="account-note">Account ID <code>{userId}</code></div>}
             {recoveryCode && <div className="recovery-code-note"><b>Save this one-time recovery code</b><code>{recoveryCode}</code><small>The database stores only its hash. This code is shown only now.</small><button type="button" className="recovery-link" onClick={() => setRecoveryCode('')}>I saved it · hide code</button></div>}
@@ -316,7 +421,7 @@ function AdminSetupPanel({ onBack }: { onBack: () => void }) {
   return <div className="app-shell"><header className="topbar"><a className="brand" href="/login" onClick={(event) => { event.preventDefault(); onBack() }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><span className="demo-chip"><span className="pulse-dot" /> ADMIN ENROLLMENT</span></header><main className="recovery-layout"><div className="eyebrow"><span className="eyebrow-line" /> ONE-TIME LOCAL SETUP</div><h1>Enroll the<br /><span>administrator.</span></h1><p className="hero-copy">This setup token is checked by the backend and is never stored in the browser.</p><section className="auth-card recovery-card"><label htmlFor="adminSetupToken">Admin setup token</label><input id="adminSetupToken" type="password" autoComplete="off" value={setupToken} onChange={(event) => setSetupToken(event.target.value)} /><button className="primary-button" onClick={() => void setup()} disabled={busy || !setupToken}>{busy ? 'Please wait…' : 'Register admin passkey'}<span>↗</span></button><div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div><button className="back-link" onClick={onBack}>← Back to sign in</button></section></main><footer className="footer"><span>ADMIN ROLE IS ASSIGNED ONLY BY DATABASE SEED</span><span>REAL WEBAUTHN CREDENTIAL REQUIRED</span></footer></div>
 }
 
-function UserConsole({ path, onNavigate, onSignOut }: { path: string; onNavigate: (path: string) => void; onSignOut: () => Promise<void> }) {
+function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPasswordSetupComplete }: { path: string; onNavigate: (path: string) => void; onSignOut: () => Promise<void>; requiresPasswordSetup: boolean; onPasswordSetupComplete: () => void }) {
   const [data, setData] = useState<Record<string, unknown>[]>([])
   const [summary, setSummary] = useState<Record<string, unknown> | null>(null)
   const [profile, setProfile] = useState<Record<string, unknown> | null>(null)
@@ -330,9 +435,9 @@ function UserConsole({ path, onNavigate, onSignOut }: { path: string; onNavigate
     async function load() {
       setMessage('Loading your security data...')
       try {
-        const profileResponse = await api.get('/auth/me')
+        const profileResponse = await api.get(path === '/profile' ? '/profile' : '/auth/me')
         if (alive) setProfile(profileResponse.data)
-        if (path === '/dashboard' || path === '/profile') {
+        if (path === '/dashboard') {
           const summaryResponse = await api.get('/dashboard')
           if (alive) { setSummary(summaryResponse.data); setMessage('Your account security overview.') }
         } else if (path === '/passkeys') {
@@ -375,14 +480,16 @@ function UserConsole({ path, onNavigate, onSignOut }: { path: string; onNavigate
   }
 
   const title: Record<string, string> = { '/dashboard': 'Security overview', '/profile': 'Your account', '/passkeys': 'Passkey management', '/devices': 'Devices', '/sessions': 'Sessions', '/security': 'Login history & alerts', '/alerts': 'Login history & alerts' }
-  const navItems = [['/dashboard', 'Overview'], ['/passkeys', 'Passkeys'], ['/devices', 'Devices'], ['/sessions', 'Sessions'], ['/security', 'Security history']] as const
+  const navItems = [['/dashboard', 'Overview'], ['/profile', 'Profile'], ['/passkeys', 'Passkeys'], ['/devices', 'Devices'], ['/sessions', 'Sessions'], ['/security', 'Security history']] as const
 
   return <div className="app-shell console-shell">
     <header className="topbar"><a className="brand" href="/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><span className="demo-chip"><span className="pulse-dot" /> DEMO / MOCK AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
-    <div className="console-layout"><aside className="console-nav"><div className="section-kicker">ACCOUNT</div>{navItems.map(([href, label]) => <button key={href} className={path === href || (href === '/security' && path === '/alerts') ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}<div className="console-nav-divider" /><button onClick={() => onNavigate('/tester/simulation')}>Risk simulation</button></aside>
+    <div className="console-layout"><aside className="console-nav"><div className="section-kicker">ACCOUNT</div>{navItems.map(([href, label]) => <button key={href} disabled={requiresPasswordSetup && href !== '/profile'} className={path === href || (href === '/security' && path === '/alerts') ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}<div className="console-nav-divider" /><button disabled={requiresPasswordSetup} onClick={() => onNavigate('/tester/simulation')}>Risk simulation</button></aside>
       <main className="console-content"><div className="console-heading"><div><div className="section-kicker">FIDO2 SECURITY CONSOLE</div><h1>{title[path] ?? 'Security overview'}</h1><p>{profile ? `Signed in as ${String(profile.display_name)} · ${String(profile.role)}` : 'Your authentication activity and account protections.'}</p></div>{path === '/passkeys' && <button className="primary-button compact" onClick={() => void addPasskey()} disabled={busy}>+ Add passkey</button>}{path === '/sessions' && <button className="danger-button" onClick={() => void doAction(() => api.post('/sessions/logout-all'), 'All sessions revoked.')} disabled={busy}>Logout all</button>}</div>
+        {requiresPasswordSetup && <div className="password-required-banner" role="alert"><strong>Tài khoản của bạn chưa có mật khẩu!</strong><span>Hãy thiết lập mật khẩu để tiếp tục sử dụng các tính năng.</span><button onClick={() => onNavigate('/profile')}>Thiết lập ngay</button></div>}
         <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
-        {(path === '/dashboard' || path === '/profile') && summary && <><div className="metric-grid">{[['Passkeys', summary.passkeys], ['Devices', summary.devices], ['Active sessions', summary.active_sessions], ['Unread alerts', summary.unread_alerts]].map(([label, value]) => <div className="metric-card" key={String(label)}><span>{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}</div><section className="data-card"><div className="data-card-heading">Account details</div><div className="profile-row"><span>Username</span><b>{String(profile?.username ?? '')}</b></div><div className="profile-row"><span>Email</span><b>{String(profile?.email ?? '')}</b></div><div className="profile-row"><span>Account status</span><b>{String(profile?.status ?? '')}</b></div><div className="profile-row"><span>Last successful login</span><b>{String(summary.last_successful_login ?? 'No successful login recorded')}</b></div></section></>}
+        {path === '/dashboard' && summary && <><div className="metric-grid">{[['Passkeys', summary.passkeys], ['Devices', summary.devices], ['Active sessions', summary.active_sessions], ['Unread alerts', summary.unread_alerts]].map(([label, value]) => <div className="metric-card" key={String(label)}><span>{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}</div><section className="data-card"><div className="data-card-heading">Account details</div><div className="profile-row"><span>Username</span><b>{String(profile?.username ?? '')}</b></div><div className="profile-row"><span>Email</span><b>{String(profile?.email ?? '')}</b></div><div className="profile-row"><span>Account status</span><b>{String(profile?.status ?? '')}</b></div><div className="profile-row"><span>Last successful login</span><b>{String(summary.last_successful_login ?? 'No successful login recorded')}</b></div></section></>}
+        {path === '/profile' && profile && <ProfileEditor profile={profile} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={onPasswordSetupComplete} />}
         {path === '/passkeys' && <DataTable rows={data} columns={['nickname', 'device', 'attachment', 'device_type', 'status', 'created_at', 'last_used_at']} renderActions={(row) => <><button className="table-action" onClick={() => { const nickname = window.prompt('New passkey name', String(row.nickname ?? 'Passkey')); if (nickname) void doAction(() => api.patch(`/auth/passkeys/${row.id}`, { nickname }), 'Passkey name updated.') }}>Rename</button><button className="table-action danger-text" disabled={row.status !== 'active'} onClick={() => void doAction(() => api.delete(`/auth/passkeys/${row.id}`), 'Passkey revoked.')}>Revoke</button></>} />}
         {path === '/devices' && <DataTable rows={data} columns={['device_name', 'device_type', 'os', 'browser', 'is_trusted', 'last_ip', 'last_seen_at', 'login_count']} renderActions={(row) => <><button className="table-action" onClick={() => void doAction(() => api.patch(`/devices/${row.id}/trust`, { is_trusted: !row.is_trusted }), 'Device trust updated.')}>{row.is_trusted ? 'Untrust' : 'Trust'}</button><button className="table-action danger-text" onClick={() => void doAction(() => api.delete(`/devices/${row.id}`), 'Device sessions revoked.')}>Revoke sessions</button></>} />}
         {path === '/sessions' && <DataTable rows={data} columns={['ip_address', 'user_agent', 'risk_level', 'step_up_completed', 'created_at', 'last_active_at', 'expires_at', 'active', 'current']} renderActions={(row) => <button className="table-action danger-text" disabled={!row.active} onClick={() => void doAction(() => api.delete(`/sessions/${row.id}`), 'Session revoked.')}>Revoke</button>} />}
@@ -390,6 +497,79 @@ function UserConsole({ path, onNavigate, onSignOut }: { path: string; onNavigate
       </main></div>
     <footer className="footer"><span>ACCOUNT SECURITY · PUBLIC KEYS ONLY</span><span>SESSION STATUS IS VERIFIED BY THE API</span></footer>
   </div>
+}
+
+function SuccessDialog({ message, onClose }: { message: string; onClose: () => void }) {
+  return <div className="success-overlay"><section className="success-dialog" role="dialog" aria-modal="true" aria-labelledby="success-title"><h2 id="success-title">Thành công</h2><p>{message}</p><button className="primary-button compact" autoFocus onClick={onClose}>Tiếp tục</button></section></div>
+}
+
+function ProfileEditor({ profile, requiresPasswordSetup, onPasswordSetupComplete }: { profile: Record<string, unknown>; requiresPasswordSetup: boolean; onPasswordSetupComplete: () => void }) {
+  const [googleAvailable, setGoogleAvailable] = useState(false)
+  const [securityOpen, setSecurityOpen] = useState(requiresPasswordSetup)
+  const [form, setForm] = useState<Record<string, string>>(() => Object.fromEntries(['display_name','contact_email','birth_date','gender','country','city','bio','phone'].map((key) => [key, String(profile[key] ?? '')])))
+  const [preview, setPreview] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [newPasswordConfirm, setNewPasswordConfirm] = useState('')
+  useEffect(() => { api.get('/auth/features').then((response) => setGoogleAvailable(Boolean(response.data.google))).catch(() => setGoogleAvailable(false)) }, [])
+  useEffect(() => { if (requiresPasswordSetup) setSecurityOpen(true) }, [requiresPasswordSetup])
+  async function save(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true)
+    try { await api.patch('/profile', { ...form, birth_date: form.birth_date || null, contact_email: form.contact_email || null, gender: form.gender || null, country: form.country || null, city: form.city || null, bio: form.bio || null, phone: form.phone || null }); setMessage('Đã lưu hồ sơ.') }
+    catch (error) { setMessage(errorMessage(error)) } finally { setBusy(false) }
+  }
+  async function upload(file?: File) {
+    if (!file) return
+    const objectUrl = URL.createObjectURL(file); setPreview(objectUrl); setBusy(true)
+    try { const body = new FormData(); body.append('file', file); await api.post('/profile/avatar', body); setMessage('Đã tải ảnh đại diện.') }
+    catch (error) { URL.revokeObjectURL(objectUrl); setPreview(''); setMessage(errorMessage(error)) } finally { setBusy(false) }
+  }
+  async function changePassword(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true)
+    try {
+      const response = await api.post('/auth/password/change', { current_password: currentPassword || undefined, new_password: newPassword, confirm_password: newPasswordConfirm })
+      setCurrentPassword(''); setNewPassword(''); setNewPasswordConfirm(''); setMessage('Đã thiết lập mật khẩu.')
+      if (!response.data.requires_password_setup) onPasswordSetupComplete()
+    } catch (error) { setMessage(errorMessage(error)) } finally { setBusy(false) }
+  }
+  return <section className="data-card profile-card">
+    <div className="data-card-heading">Hồ sơ cá nhân</div>
+    <div role="status" className="status-line">{message || 'Cập nhật thông tin cá nhân và phương thức bảo mật.'}</div>
+    <form className="profile-form" onSubmit={(event) => void save(event)}>
+      <div className="profile-avatar-row">
+        {(preview || profile.avatar_url) ? <img className="avatar-preview" src={preview || `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}${profile.avatar_url}`} alt="Ảnh đại diện" /> : <div className="avatar-preview" aria-label="Chưa có ảnh đại diện" />}
+        <label>Ảnh đại diện<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void upload(event.target.files?.[0])} /></label>
+      </div>
+      <fieldset className="profile-group"><legend>Thông tin cá nhân</legend>
+        <label>Tên hiển thị<input value={form.display_name} maxLength={100} onChange={(event) => setForm({ ...form, display_name: event.target.value })} required /></label>
+        <label>Ngày sinh<input type="date" value={form.birth_date} onChange={(event) => setForm({ ...form, birth_date: event.target.value })} /></label>
+        <label>Giới tính<select value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value })}><option value="">Chưa chọn</option><option value="female">Nữ</option><option value="male">Nam</option><option value="non_binary">Phi nhị nguyên</option><option value="prefer_not_to_say">Không muốn nêu</option></select></label>
+        <label className="profile-wide">Giới thiệu<textarea value={form.bio} maxLength={500} onChange={(event) => setForm({ ...form, bio: event.target.value })} /></label>
+        <span>Tuổi: {String(profile.age ?? 'chưa cung cấp')}</span>
+      </fieldset>
+      <fieldset className="profile-group"><legend>Thông tin liên hệ</legend>
+        <label>Email đăng nhập<input value={String(profile.email ?? '')} disabled /></label>
+        <label>Email liên hệ<input type="email" value={form.contact_email} onChange={(event) => setForm({ ...form, contact_email: event.target.value })} /></label>
+        <label>Số điện thoại<input type="tel" value={form.phone} maxLength={32} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>
+        <label>Quốc gia<input value={form.country} maxLength={100} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label>
+        <label>Thành phố<input value={form.city} maxLength={100} onChange={(event) => setForm({ ...form, city: event.target.value })} /></label>
+      </fieldset>
+      <button className="primary-button compact profile-save" disabled={busy}>Lưu hồ sơ</button>
+    </form>
+    <details id="security" className="security-accordion" open={securityOpen} onToggle={(event) => { const open = (event.currentTarget as HTMLDetailsElement).open; if (requiresPasswordSetup && !open) setSecurityOpen(true); else setSecurityOpen(open) }}>
+      <summary>{requiresPasswordSetup ? 'Thiết lập mật khẩu bắt buộc' : 'Bảo mật · Đổi hoặc thiết lập mật khẩu'}</summary>
+      {requiresPasswordSetup && <p className="security-required-copy">Bạn cần tạo mật khẩu trước khi sử dụng các tính năng khác.</p>}
+      <form className="profile-form password-form" onSubmit={(event) => void changePassword(event)}>
+        {!requiresPasswordSetup && <label>Mật khẩu hiện tại<input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>}
+        <label>Mật khẩu mới<input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required /></label>
+        <label>Xác nhận mật khẩu mới<input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPasswordConfirm} onChange={(event) => setNewPasswordConfirm(event.target.value)} required /></label>
+        <button className="primary-button compact profile-save" disabled={busy}>{requiresPasswordSetup ? 'Thiết lập mật khẩu' : 'Cập nhật mật khẩu'}</button>
+      </form>
+    </details>
+    {googleAvailable && <button className="recovery-link" disabled={Boolean(profile.google_linked)} onClick={() => { window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/link/start` }}>{profile.google_linked ? 'Google account linked' : 'Link Google account'}</button>}
+  </section>
 }
 
 function DataTable({ rows, columns, renderActions }: { rows: Record<string, unknown>[]; columns: string[]; renderActions?: (row: Record<string, unknown>) => React.ReactNode }) {
