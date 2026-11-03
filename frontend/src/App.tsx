@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { Moon, Sun } from 'lucide-react'
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import axios from 'axios'
 import { api } from './api'
@@ -51,7 +52,20 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong.'
 }
 
-export default function App() {
+type Theme = 'light' | 'dark'
+const ThemeContext = createContext<{ theme: Theme; toggleTheme: () => void }>({ theme: 'light', toggleTheme: () => undefined })
+function ThemeProvider({ children }: { children: ReactNode }) {
+  const [theme, setTheme] = useState<Theme>(() => document.documentElement.classList.contains('dark') ? 'dark' : 'light')
+  const toggleTheme = () => setTheme(current => current === 'light' ? 'dark' : 'light')
+  useEffect(() => { document.documentElement.classList.remove('light', 'dark'); document.documentElement.classList.add(theme); localStorage.setItem('fidoguard_theme', theme) }, [theme])
+  return <ThemeContext.Provider value={{ theme, toggleTheme }}>{children}</ThemeContext.Provider>
+}
+function ThemeSwitcher() {
+  const { theme, toggleTheme } = useContext(ThemeContext)
+  const label = theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'
+  return <button type="button" className="theme-switch" onClick={toggleTheme} aria-label={label} title={label}>{theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}<span>{theme === 'light' ? 'Dark' : 'Light'}</span></button>
+}
+function Application() {
   const [path, setPath] = useState(window.location.pathname)
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [method, setMethod] = useState<'passkey' | 'password'>('password')
@@ -268,7 +282,7 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <a className="brand" href="#home" aria-label="FIDO2 Security home"><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a>
-        <div className="topbar-right"><button className="quiet-button" onClick={() => navigate('/tester/simulation')}>Risk simulation</button><span className="demo-chip"><span className="pulse-dot" /> DEMO / MOCK AI</span><button className="quiet-button" onClick={logout} disabled={!activeSession || busy}>{activeSession ? 'Sign out' : 'No active session'}</button></div>
+        <div className="topbar-right"><ThemeSwitcher /><button className="quiet-button" onClick={() => navigate('/tester/simulation')}>Risk simulation</button><span className="demo-chip"><span className="pulse-dot" /> DEMO / MOCK AI</span><button className="quiet-button" onClick={logout} disabled={!activeSession || busy}>{activeSession ? 'Sign out' : 'No active session'}</button></div>
       </header>
 
       <main className="layout" id="home">
@@ -318,6 +332,8 @@ export default function App() {
     </div>
   )
 }
+
+export default function App() { return <ThemeProvider><Application /></ThemeProvider> }
 
 function TesterPanel({ onBack }: { onBack: () => void }) {
   const [username, setUsername] = useState('demo')
@@ -483,7 +499,7 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
   const navItems = [['/dashboard', 'Overview'], ['/profile', 'Profile'], ['/passkeys', 'Passkeys'], ['/devices', 'Devices'], ['/sessions', 'Sessions'], ['/security', 'Security history']] as const
 
   return <div className="app-shell console-shell">
-    <header className="topbar"><a className="brand" href="/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><span className="demo-chip"><span className="pulse-dot" /> DEMO / MOCK AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
+    <header className="topbar"><a className="brand" href="/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> DEMO / MOCK AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
     <div className="console-layout"><aside className="console-nav"><div className="section-kicker">ACCOUNT</div>{navItems.map(([href, label]) => <button key={href} disabled={requiresPasswordSetup && href !== '/profile'} className={path === href || (href === '/security' && path === '/alerts') ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}<div className="console-nav-divider" /><button disabled={requiresPasswordSetup} onClick={() => onNavigate('/tester/simulation')}>Risk simulation</button></aside>
       <main className="console-content"><div className="console-heading"><div><div className="section-kicker">FIDO2 SECURITY CONSOLE</div><h1>{title[path] ?? 'Security overview'}</h1><p>{profile ? `Signed in as ${String(profile.display_name)} · ${String(profile.role)}` : 'Your authentication activity and account protections.'}</p></div>{path === '/passkeys' && <button className="primary-button compact" onClick={() => void addPasskey()} disabled={busy}>+ Add passkey</button>}{path === '/sessions' && <button className="danger-button" onClick={() => void doAction(() => api.post('/sessions/logout-all'), 'All sessions revoked.')} disabled={busy}>Logout all</button>}</div>
         {requiresPasswordSetup && <div className="password-required-banner" role="alert"><strong>Tài khoản của bạn chưa có mật khẩu!</strong><span>Hãy thiết lập mật khẩu để tiếp tục sử dụng các tính năng.</span><button onClick={() => onNavigate('/profile')}>Thiết lập ngay</button></div>}
@@ -631,7 +647,7 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
   const recent = dashboard?.recent_logins as Record<string, unknown>[] | undefined
   const alerts = dashboard?.recent_alerts as Record<string, unknown>[] | undefined
 
-  return <div className="app-shell console-shell"><header className="topbar"><a className="brand" href="/admin/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/admin/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><span className="demo-chip"><span className="pulse-dot" /> ADMIN · MOCK AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
+  return <div className="app-shell console-shell"><header className="topbar"><a className="brand" href="/admin/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/admin/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> ADMIN · MOCK AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
     <div className="console-layout"><aside className="console-nav"><div className="section-kicker">ADMINISTRATION</div>{nav.map(([href, label]) => <button key={href} className={path === href ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}</aside>
       <main className="console-content"><div className="console-heading"><div><div className="section-kicker">ROLE-PROTECTED · ADMIN</div><h1>{names[path] ?? 'Admin'}</h1><p>Management actions are checked by the backend on every request.</p></div>{path === '/admin/ai-models' && <button className="primary-button compact" onClick={() => void createModel()} disabled={busy}>+ Add model metadata</button>}</div>
         {path === '/admin/users' && <input className="admin-search" aria-label="Search users" placeholder="Search username, email or display name" value={search} onChange={(event) => setSearch(event.target.value)} />}
