@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     session_secret: str
     admin_setup_token: str | None = None
     mock_ai_enabled: bool = True
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = "gemini-2.5-flash"
     step_up_otp_ttl_seconds: int = 300
     cors_origins: str = "http://localhost:5173"
     frontend_url: str = "http://localhost:5173"

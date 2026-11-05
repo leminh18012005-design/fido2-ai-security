@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import axios from 'axios'
 import { api } from './api'
@@ -9,9 +9,12 @@ type RiskResult = {
   risk_score: number
   risk_level: 'LOW' | 'MEDIUM' | 'HIGH'
   action: 'ALLOW' | 'STEP_UP' | 'BLOCK'
+  engine?: 'MOCK AI' | 'GEMINI AI'
+  explanation?: string
   session_id?: string
   access_token?: string
   step_up_required?: boolean
+  manual_review_pending?: boolean
   step_up_challenge_id?: string
   demo_otp?: string
   role?: 'user' | 'admin'
@@ -28,6 +31,24 @@ type SimulationResult = {
   engine: 'MOCK AI'
 }
 
+type RiskChatContext = {
+  risk_score: number
+  risk_level: 'LOW' | 'MEDIUM' | 'HIGH'
+  action: 'ALLOW' | 'STEP_UP' | 'BLOCK'
+  explanation: string
+  engine: 'MOCK AI' | 'GEMINI AI'
+}
+
+function toRiskChatContext(result: RiskChatContext | (Pick<RiskResult, 'risk_score' | 'risk_level' | 'action'> & Partial<Pick<RiskResult, 'explanation' | 'message' | 'engine'>>)): RiskChatContext {
+  return {
+    risk_score: result.risk_score,
+    risk_level: result.risk_level,
+    action: result.action,
+    explanation: result.explanation ?? ('message' in result ? result.message : undefined) ?? 'Risk assessment completed.',
+    engine: result.engine ?? 'MOCK AI',
+  }
+}
+
 function errorMessage(error: unknown): string {
   const messages: Record<string, string> = {
     ACCOUNT_MIGRATION_REQUIRED: 'Cần áp dụng migration tài khoản trước khi dùng chức năng này.',
@@ -41,6 +62,14 @@ function errorMessage(error: unknown): string {
     EMAIL_VERIFICATION_REQUIRED: 'Cần xác minh email trước khi tiếp tục.',
     PASSWORD_SETUP_REQUIRED: 'Hãy thiết lập mật khẩu trong mục Hồ sơ trước khi tiếp tục.',
     CSRF_ORIGIN_REJECTED: 'Yêu cầu bị từ chối do nguồn gửi không hợp lệ. Tải lại trang rồi thử lại.',
+    GEMINI_TIMEOUT: 'Gemini không phản hồi trong thời gian chờ. Hệ thống chưa thể đánh giá rủi ro; hãy thử lại sau.',
+    GEMINI_SERVICE_UNAVAILABLE: 'Gemini đang tạm thời không khả dụng (HTTP 503). Hệ thống chưa thể đánh giá rủi ro; hãy thử lại sau.',
+    GEMINI_RATE_LIMITED: 'Gemini đang giới hạn số yêu cầu (HTTP 429). Hãy chờ một lúc rồi thử lại.',
+    GEMINI_CONNECTION_ERROR: 'Backend không kết nối được với Gemini. Hãy kiểm tra kết nối mạng/API rồi thử lại.',
+    GEMINI_PROVIDER_ERROR: 'Gemini từ chối yêu cầu. Hãy kiểm tra cấu hình model và API key ở backend.',
+    GEMINI_INVALID_RESPONSE: 'Gemini trả về dữ liệu không hợp lệ. Hãy thử lại sau.',
+    GEMINI_API_KEY_MISSING: 'Gemini chưa được cấu hình API key ở backend.',
+    RISK_EVALUATION_UNAVAILABLE: 'AI đánh giá rủi ro hiện không khả dụng. Chưa thể đánh giá lần đăng nhập này; hãy thử lại sau.',
   }
   if (axios.isAxiosError(error)) {
     const detail: unknown = error.response?.data?.detail ?? error.response?.data?.message
@@ -49,6 +78,76 @@ function errorMessage(error: unknown): string {
     return error.message
   }
   return error instanceof Error ? error.message : 'Something went wrong.'
+}
+
+function AppPage({ children, chatContext, engine }: { children: React.ReactNode; chatContext: RiskChatContext | null; engine: 'MOCK AI' | 'GEMINI AI' }) {
+  return <>{children}<RiskChatWidget context={chatContext} engine={engine} /></>
+}
+
+function RiskChatWidget({ context, engine }: { context: RiskChatContext | null; engine: 'MOCK AI' | 'GEMINI AI' }) {
+  const [open, setOpen] = useState(false)
+  const [input, setInput] = useState('')
+  const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([])
+  const [thinking, setThinking] = useState(false)
+  const generation = useRef(0)
+  const chatLogRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (open && chatLogRef.current) {
+      chatLogRef.current.scrollTop = chatLogRef.current.scrollHeight
+    }
+  }, [messages, thinking, open])
+
+  async function sendMessage(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!input.trim() || thinking) return
+
+    const question = input.trim()
+    const requestGeneration = ++generation.current
+    setMessages((current) => [...current.slice(-98), { role: 'user', text: question }])
+    setInput('')
+    setThinking(true)
+    try {
+      const response = await api.post<{ answer: string }>('/risk/chat', {
+        question,
+        history: messages.slice(-12).map(({ role, text }) => ({ role, content: text })),
+        ...(context ? { ...context, engine: context.engine ?? engine } : {}),
+      })
+      if (requestGeneration === generation.current) {
+        setMessages((current) => [...current.slice(-99), { role: 'assistant', text: response.data.answer }])
+      }
+    } catch (error) {
+      if (requestGeneration === generation.current) {
+        setMessages((current) => [...current.slice(-99), { role: 'assistant', text: `Không thể nhận câu trả lời AI: ${errorMessage(error)}` }])
+      }
+    } finally {
+      if (requestGeneration === generation.current) setThinking(false)
+    }
+  }
+
+  function closeChat() {
+    generation.current += 1
+    setThinking(false)
+    setOpen(false)
+  }
+
+  return <>
+    {!open && <button type="button" className="login-risk-chat-launcher" aria-label="Open risk assistant chat" onClick={() => setOpen(true)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6a7.5 7.5 0 1 1 17-3.5Z" /></svg>
+    </button>}
+    {open && <aside className="login-risk-chat-widget" aria-label="Risk assessment chat">
+      <div className="login-risk-chat-heading"><div><strong>Risk assistant</strong><span>{context ? 'Hỗ trợ dựa trên đánh giá rủi ro' : 'Trợ lý FIDO2 và bảo mật tài khoản'}</span></div><button type="button" aria-label="Close risk assistant" onClick={closeChat}>×</button></div>
+      <div ref={chatLogRef} className="login-risk-chat-log" role="log" aria-live="polite">
+        {messages.length === 0 && <p className="risk-chat-welcome">{context ? 'Hãy hỏi về điểm số, mức rủi ro hoặc quyết định đăng nhập.' : 'Xin chào! Hãy hỏi về FIDO2, passkey hoặc bảo mật tài khoản.'}</p>}
+        {messages.map((chatMessage, index) => <p key={`${index}-${chatMessage.role}`} className={`risk-chat-message ${chatMessage.role}`}><strong>{chatMessage.role === 'user' ? 'Bạn' : 'Trợ lý'}</strong>{chatMessage.text}</p>)}
+        {thinking && <p className="risk-chat-message assistant thinking" role="status"><strong>Trợ lý</strong><span>Đang phân tích<span className="thinking-dots">...</span></span></p>}
+      </div>
+      <form className="risk-chat-form" onSubmit={sendMessage}>
+        <input aria-label="Ask the security assistant" value={input} onChange={(event) => setInput(event.target.value)} placeholder="Nhập câu hỏi…" maxLength={1000} disabled={thinking} />
+        <button type="submit" disabled={!input.trim() || thinking}>Gửi</button>
+      </form>
+    </aside>}
+  </>
 }
 
 export default function App() {
@@ -67,19 +166,35 @@ export default function App() {
   const [demoScenario, setDemoScenario] = useState('')
   const [otp, setOtp] = useState('')
   const [result, setResult] = useState<RiskResult | null>(null)
+  const [chatContext, setChatContext] = useState<RiskChatContext | null>(null)
+  const [loginRiskDetailsOpen, setLoginRiskDetailsOpen] = useState(false)
   const [message, setMessage] = useState('Ready when you are.')
   const [busy, setBusy] = useState(false)
   const [activeSession, setActiveSession] = useState(sessionStorage.getItem('session_id') ?? '')
   const [successPopup, setSuccessPopup] = useState('')
   const [googleAvailable, setGoogleAvailable] = useState(false)
+  const [riskEngine, setRiskEngine] = useState<'MOCK AI' | 'GEMINI AI'>('MOCK AI')
+  const [geminiConfigured, setGeminiConfigured] = useState(false)
   const [requiresPasswordSetup, setRequiresPasswordSetup] = useState(false)
 
   function showSuccess(text: string) {
     if (import.meta.env.VITE_SUCCESS_DIALOG_ENABLED !== 'false') setSuccessPopup(text)
   }
 
+  function toggleLoginRiskDetails() {
+    setLoginRiskDetailsOpen((open) => !open)
+  }
+
   useEffect(() => {
-    api.get('/auth/features').then((response) => setGoogleAvailable(Boolean(response.data.google))).catch(() => setGoogleAvailable(false))
+    api.get('/auth/features').then((response) => {
+      setGoogleAvailable(Boolean(response.data.google))
+      setRiskEngine(response.data.risk_engine === 'GEMINI AI' ? 'GEMINI AI' : 'MOCK AI')
+      setGeminiConfigured(Boolean(response.data.gemini_configured))
+    }).catch(() => {
+      setGoogleAvailable(false)
+      setRiskEngine('MOCK AI')
+      setGeminiConfigured(false)
+    })
   }, [])
 
   useEffect(() => {
@@ -141,6 +256,8 @@ export default function App() {
     setBusy(true)
     setMessage('Creating your account...')
     setResult(null)
+    setChatContext(null)
+    setLoginRiskDetailsOpen(false)
     try {
       let createdUserId = userId
       if (!createdUserId) {
@@ -171,6 +288,8 @@ export default function App() {
     setBusy(true)
     setMessage('Preparing passkey authentication...')
     setResult(null)
+    setChatContext(null)
+    setLoginRiskDetailsOpen(false)
     try {
       const options = await api.post('/auth/passkey/login/options', { username })
       setMessage('Waiting for your authenticator...')
@@ -178,6 +297,7 @@ export default function App() {
       setMessage('Verifying FIDO2 response and evaluating risk...')
       const response = await api.post<RiskResult>('/auth/passkey/login/verify', { username, credential, demo_risk_scenario: demoScenario || undefined })
       setResult(response.data)
+      setChatContext(toRiskChatContext(response.data))
       setMessage(response.data.message)
       if (response.data.access_token && response.data.session_id) {
         sessionStorage.setItem('session_token', response.data.access_token)
@@ -198,6 +318,7 @@ export default function App() {
 
   async function submitPassword() {
     setBusy(true)
+    setMessage(mode === 'register' ? 'Creating your account...' : 'Signing in...')
     try {
       const response = mode === 'register'
         ? await api.post('/auth/password/register', { username, email, display_name: displayName, password, confirm_password: confirmPassword })
@@ -246,6 +367,7 @@ export default function App() {
       sessionStorage.removeItem('session_id')
       setActiveSession('')
       setRequiresPasswordSetup(false)
+      setChatContext(null)
       setMessage('Session revoked. You are signed out.')
       navigate('/login')
     } catch (error) {
@@ -255,12 +377,12 @@ export default function App() {
     }
   }
 
-  if (path === '/tester/simulation') return <TesterPanel onBack={() => navigate('/login')} />
-  if (path === '/recovery') return <RecoveryPanel onBack={() => navigate('/login')} />
-  if (path === '/admin/setup') return <AdminSetupPanel onBack={() => navigate('/login')} />
-  if (path.startsWith('/admin/')) return <><AdminConsole path={path} onNavigate={navigate} onSignOut={logout} />{successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}</>
+  if (path === '/tester/simulation') return <AppPage chatContext={chatContext} engine={riskEngine}><TesterPanel onBack={() => navigate('/login')} onRiskAssessment={setChatContext} /></AppPage>
+  if (path === '/recovery') return <AppPage chatContext={chatContext} engine={riskEngine}><RecoveryPanel onBack={() => navigate('/login')} /></AppPage>
+  if (path === '/admin/setup') return <AppPage chatContext={chatContext} engine={riskEngine}><AdminSetupPanel onBack={() => navigate('/login')} /></AppPage>
+  if (path.startsWith('/admin/')) return <AppPage chatContext={chatContext} engine={riskEngine}><AdminConsole path={path} onNavigate={navigate} onSignOut={logout} />{successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}</AppPage>
   if (['/dashboard', '/passkeys', '/devices', '/sessions', '/security', '/alerts', '/profile'].includes(path)) {
-    return <><UserConsole path={path} onNavigate={navigate} onSignOut={logout} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={() => setRequiresPasswordSetup(false)} />{successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}</>
+    return <AppPage chatContext={chatContext} engine={riskEngine}><UserConsole path={path} onNavigate={navigate} onSignOut={logout} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={() => setRequiresPasswordSetup(false)} />{successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}</AppPage>
   }
 
   const riskClass = result?.risk_level.toLowerCase() ?? ''
@@ -268,7 +390,7 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <a className="brand" href="#home" aria-label="FIDO2 Security home"><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a>
-        <div className="topbar-right"><button className="quiet-button" onClick={() => navigate('/tester/simulation')}>Risk simulation</button><span className="demo-chip"><span className="pulse-dot" /> DEMO / MOCK AI</span><button className="quiet-button" onClick={logout} disabled={!activeSession || busy}>{activeSession ? 'Sign out' : 'No active session'}</button></div>
+        <div className="topbar-right"><button className="quiet-button" onClick={() => navigate('/tester/simulation')}>Risk simulation</button><span className="demo-chip"><span className="pulse-dot" /> {riskEngine}</span><button className="quiet-button" onClick={logout} disabled={!activeSession || busy}>{activeSession ? 'Sign out' : 'No active session'}</button></div>
       </header>
 
       <main className="layout" id="home">
@@ -278,7 +400,7 @@ export default function App() {
           <p className="hero-copy">Sign in with a passkey protected by your device. Every verified login gets a risk check before a session is created.</p>
           <div className="flow-card" aria-label="Authentication flow">
             <div className="flow-step"><span className="flow-icon">01</span><span><b>Verify your passkey</b><small>Origin, challenge and signature</small></span><i>✓</i></div><div className="flow-connector" />
-            <div className="flow-step"><span className="flow-icon">02</span><span><b>Assess login risk</b><small>DEMO / MOCK AI engine</small></span><i>✓</i></div><div className="flow-connector" />
+            <div className="flow-step"><span className="flow-icon">02</span><span><b>Assess login risk</b><small>{riskEngine} engine</small></span><i>✓</i></div><div className="flow-connector" />
             <div className="flow-step"><span className="flow-icon">03</span><span><b>Protect the session</b><small>Allow, verify more, or block</small></span><i>✓</i></div>
           </div>
           <div className="trust-note"><span className="lock-icon">⌑</span><span>Your private key stays on your authenticator.<br /><b>This server stores only its public key.</b></span></div>
@@ -294,7 +416,8 @@ export default function App() {
               {mode === 'register' && <><label htmlFor="email">Email</label><input id="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></>}
               {mode === 'register' && <><label htmlFor="displayName">Display name</label><input id="displayName" autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Your name" required /></>}
               {method === 'password' && <><label htmlFor="password">Password</label><input id="password" type={showPassword ? 'text' : 'password'} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} minLength={mode === 'register' ? 12 : 1} maxLength={128} required /><button type="button" className="recovery-link" aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}>{showPassword ? 'Hide password' : 'Show password'}</button>{mode === 'register' && <><label htmlFor="confirmPassword">Confirm password</label><input id="confirmPassword" type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={12} maxLength={128} required /></>}</>}
-              {method === 'passkey' && mode === 'login' && <><label htmlFor="riskScenario">Risk scenario <span className="field-hint">DEMO / MOCK AI</span></label><select id="riskScenario" value={demoScenario} onChange={(event) => setDemoScenario(event.target.value)}><option value="">Automatic (localhost → LOW)</option><option value="LOW">LOW · ALLOW</option><option value="MEDIUM">MEDIUM · STEP_UP</option><option value="HIGH">HIGH · BLOCK</option></select></>}
+              {method === 'passkey' && mode === 'login' && riskEngine === 'MOCK AI' && <><label htmlFor="riskScenario">Risk scenario <span className="field-hint">MOCK ONLY</span></label><select id="riskScenario" value={demoScenario} onChange={(event) => setDemoScenario(event.target.value)}><option value="">Automatic (localhost → LOW)</option><option value="LOW">LOW · ALLOW</option><option value="MEDIUM">MEDIUM · STEP_UP</option><option value="HIGH">HIGH · BLOCK</option></select></>}
+              {method === 'passkey' && mode === 'login' && riskEngine === 'GEMINI AI' && <p className="field-hint">{geminiConfigured ? 'Gemini analyzes risk automatically after Passkey verification.' : 'Gemini is selected, but GEMINI_API_KEY is not configured in the backend.'}</p>}
               <button className="primary-button" type="submit" disabled={busy || (method === 'password' ? !username || !password || (mode === 'register' && (!email || !displayName || !confirmPassword)) : mode === 'login' ? !username : !username || !email || !displayName)}><span>{busy ? 'Please wait…' : method === 'password' ? mode === 'login' ? 'Sign In' : 'Create password account' : mode === 'login' ? 'Continue with passkey' : 'Create account & passkey'}</span><span aria-hidden="true">↗</span></button>
             </form>
             {googleAvailable && <button className="recovery-link" type="button" onClick={() => { window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/start` }}>Continue with Google</button>}
@@ -303,23 +426,46 @@ export default function App() {
             {recoveryCode && <div className="recovery-code-note"><b>Save this one-time recovery code</b><code>{recoveryCode}</code><small>The database stores only its hash. This code is shown only now.</small><button type="button" className="recovery-link" onClick={() => setRecoveryCode('')}>I saved it · hide code</button></div>}
             {mode === 'login' && <button className="recovery-link" type="button" onClick={() => navigate('/recovery')}>Lost access to your passkey? Recover account</button>}
             {mode === 'login' && <button className="recovery-link admin-setup-link" type="button" onClick={() => navigate('/admin/setup')}>First-time local admin passkey setup</button>}
-            {result && <div className={`risk-panel ${riskClass}`}>
+            {result && <section className={`risk-panel ${riskClass} login-risk-panel`} aria-label="Risk assessment result. Click to view statistics and chat." aria-expanded={loginRiskDetailsOpen} tabIndex={0} onClick={(event) => {
+              const target = event.target
+              if (target instanceof Element && target.closest('button, input, form, .login-risk-details')) return
+              toggleLoginRiskDetails()
+            }} onKeyDown={(event) => {
+              if ((event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget) {
+                event.preventDefault()
+                toggleLoginRiskDetails()
+              }
+            }}>
               <div className="risk-topline"><span>RISK ASSESSMENT</span><span className="risk-level">{result.risk_level}</span></div>
               <div className="risk-score-row"><strong>{Math.round(result.risk_score * 100)}<small>%</small></strong><div><span>Decision</span><b>{result.action}</b></div></div>
-              <div className="risk-meter"><span style={{ width: `${result.risk_score * 100}%` }} /></div><p>Demo risk engine · {result.message}</p>
-              {result.action === 'STEP_UP' && <div className="otp-box"><label htmlFor="otp">Additional verification code</label>{result.demo_otp && <div className="demo-code">Demo OTP <strong>{result.demo_otp}</strong></div>}<div className="otp-row"><input id="otp" inputMode="numeric" autoComplete="one-time-code" value={otp} onChange={(event) => setOtp(event.target.value)} placeholder="000000" maxLength={6} /><button onClick={() => void verifyOtp()} disabled={busy || otp.length < 6}>Verify</button></div></div>}
+              <div className="risk-meter"><span style={{ width: `${result.risk_score * 100}%` }} /></div><p>{result.engine ?? 'MOCK AI'} · {result.explanation ?? result.message}</p>
+              {result.action === 'STEP_UP' && result.manual_review_pending && <div className="otp-box"><b>Administrator review required</b><p>Sign-in is paused. An administrator can approve this device; then retry Passkey login.</p></div>}
+              {result.action === 'STEP_UP' && result.step_up_challenge_id && <div className="otp-box"><label htmlFor="otp">Additional verification code</label>{result.demo_otp && <div className="demo-code">Demo OTP <strong>{result.demo_otp}</strong></div>}<div className="otp-row"><input id="otp" inputMode="numeric" autoComplete="one-time-code" value={otp} onChange={(event) => setOtp(event.target.value)} placeholder="000000" maxLength={6} /><button onClick={() => void verifyOtp()} disabled={busy || otp.length < 6}>Verify</button></div></div>}
               {(result.session_id || activeSession) && <div className="session-note"><span className="session-dot" /> Session active · {(result.session_id ?? activeSession).slice(0, 8)}…</div>}
-            </div>}
+              <span className="risk-click-hint">{loginRiskDetailsOpen ? 'Click to hide details' : 'Click to view statistics and open chat'} ↘</span>
+              {loginRiskDetailsOpen && <div className="login-risk-details">
+                <div className="assessment-stats">
+                  <div><span>Risk score</span><strong>{Math.round(result.risk_score * 100)}%</strong></div>
+                  <div><span>Risk level</span><strong>{result.risk_level}</strong></div>
+                  <div><span>Decision</span><strong>{result.action}</strong></div>
+                  <div><span>Risk engine</span><strong>{result.engine ?? riskEngine}</strong></div>
+                  <div><span>Session</span><strong>{result.session_id || activeSession ? 'Active' : 'Not created'}</strong></div>
+                  <div><span>Step-up verification</span><strong>{result.step_up_required ? 'Required' : 'Not required'}</strong></div>
+                </div>
+                <div className="assessment-explanation"><span>Assessment explanation</span><p>{result.explanation ?? result.message}</p></div>
+              </div>}
+            </section>}
           </div>
           <div className="card-foot"><span>Protected by WebAuthn</span><span>LOCALHOST · FIDO2</span></div>
         </section>
       </main>
       <footer className="footer"><span>FIDO GUARD <i>·</i> PASSKEY SECURITY CONSOLE</span><span>BUILT FOR TRUST, DESIGNED FOR PEOPLE</span></footer>
+      <RiskChatWidget context={chatContext} engine={riskEngine} />
     </div>
   )
 }
 
-function TesterPanel({ onBack }: { onBack: () => void }) {
+function TesterPanel({ onBack, onRiskAssessment }: { onBack: () => void; onRiskAssessment: (context: RiskChatContext | null) => void }) {
   const [username, setUsername] = useState('demo')
   const [customIp, setCustomIp] = useState('203.0.113.77')
   const [customCountry, setCustomCountry] = useState('US')
@@ -333,6 +479,7 @@ function TesterPanel({ onBack }: { onBack: () => void }) {
   const [knownDevice, setKnownDevice] = useState(false)
   const [scenario, setScenario] = useState<'LOW' | 'MEDIUM' | 'HIGH' | 'CUSTOM'>('LOW')
   const [result, setResult] = useState<SimulationResult | null>(null)
+  const [assessmentDetailsOpen, setAssessmentDetailsOpen] = useState(false)
   const [message, setMessage] = useState('Choose a scenario to record a simulated risk assessment.')
   const [busy, setBusy] = useState(false)
 
@@ -358,10 +505,13 @@ function TesterPanel({ onBack }: { onBack: () => void }) {
         known_device: nextScenario === 'LOW' || knownDevice,
       })
       setResult(response.data)
+      onRiskAssessment(toRiskChatContext(response.data))
+      setAssessmentDetailsOpen(false)
       setMessage(response.data.explanation)
     } catch (error) {
       setMessage(errorMessage(error))
       setResult(null)
+      onRiskAssessment(null)
     } finally {
       setBusy(false)
     }
@@ -380,7 +530,16 @@ function TesterPanel({ onBack }: { onBack: () => void }) {
         <div className="custom-row"><label htmlFor="custom-ip">Custom IP</label><input id="custom-ip" value={customIp} onChange={(event) => setCustomIp(event.target.value)} /><button onClick={() => void run('CUSTOM')} disabled={busy}>Simulate custom</button></div>
         <div className="custom-context-grid"><label>Country<input value={customCountry} maxLength={2} onChange={(event) => setCustomCountry(event.target.value.toUpperCase())} /></label><label>City<input value={customCity} onChange={(event) => setCustomCity(event.target.value)} /></label><label>Latitude<input type="number" value={customLatitude} onChange={(event) => setCustomLatitude(event.target.value)} placeholder="Optional" /></label><label>Longitude<input type="number" value={customLongitude} onChange={(event) => setCustomLongitude(event.target.value)} placeholder="Optional" /></label><label>Previous country<input value={previousCountry} maxLength={2} onChange={(event) => setPreviousCountry(event.target.value.toUpperCase())} /></label><label>Previous latitude<input type="number" value={previousLatitude} onChange={(event) => setPreviousLatitude(event.target.value)} placeholder="Optional" /></label><label>Previous longitude<input type="number" value={previousLongitude} onChange={(event) => setPreviousLongitude(event.target.value)} placeholder="Optional" /></label><label>Login time<input type="datetime-local" value={loginTime} onChange={(event) => setLoginTime(event.target.value)} /></label></div><label className="known-device-toggle"><input type="checkbox" checked={knownDevice} onChange={(event) => setKnownDevice(event.target.checked)} /> Known device</label>
         <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
-        {result && <div className={`risk-panel ${result.risk_level.toLowerCase()}`}><div className="risk-topline"><span>RISK ASSESSMENT</span><span className="risk-level">{result.risk_level}</span></div><div className="risk-score-row"><strong>{Math.round(result.risk_score * 100)}<small>%</small></strong><div><span>Decision</span><b>{result.action}</b></div></div><div className="risk-meter"><span style={{ width: `${result.risk_score * 100}%` }} /></div><p>DEMO / MOCK AI · attempt {result.login_attempt_id.slice(0, 8)}…</p></div>}
+        {result && <button type="button" className={`risk-panel risk-panel-trigger ${result.risk_level.toLowerCase()}`} onClick={() => setAssessmentDetailsOpen((open) => !open)} aria-expanded={assessmentDetailsOpen} aria-controls="risk-assessment-details"><span className="risk-topline"><span>RISK ASSESSMENT · CLICK FOR DETAILS</span><span className="risk-level">{result.risk_level}</span></span><span className="risk-score-row"><strong>{Math.round(result.risk_score * 100)}<small>%</small></strong><span><span>Decision</span><b>{result.action}</b></span></span><span className="risk-meter"><span style={{ width: `${result.risk_score * 100}%` }} /></span><span className="risk-panel-caption">DEMO / MOCK AI · attempt {result.login_attempt_id.slice(0, 8)}…</span></button>}
+        {result && assessmentDetailsOpen && <section className="assessment-details" id="risk-assessment-details" aria-label="Risk assessment details">
+          <div className="assessment-stats">
+            <div><span>Risk score</span><strong>{Math.round(result.risk_score * 100)}%</strong></div>
+            <div><span>Risk level</span><strong>{result.risk_level}</strong></div>
+            <div><span>Recommended action</span><strong>{result.action}</strong></div>
+            <div><span>Scenario</span><strong>{scenario}</strong></div>
+          </div>
+          <div className="assessment-explanation"><span>Why this result?</span><p>{result.explanation}</p><small>Simulation attempt: {result.login_attempt_id}</small></div>
+        </section>}
       </section>
       <button className="back-link" onClick={onBack}>← Back to passkey login</button>
     </main>
@@ -584,6 +743,12 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
   const [busy, setBusy] = useState(false)
   const [reload, setReload] = useState(0)
   const [search, setSearch] = useState('')
+  const [selectedRiskLevel, setSelectedRiskLevel] = useState<'low' | 'medium' | 'high' | null>(null)
+  const [riskAssessments, setRiskAssessments] = useState<Record<string, unknown>[]>([])
+  const [riskDetailsLoading, setRiskDetailsLoading] = useState(false)
+  const [riskDetailsError, setRiskDetailsError] = useState('')
+  const [riskChatInput, setRiskChatInput] = useState('')
+  const [riskChatMessages, setRiskChatMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([])
   const names: Record<string, string> = { '/admin/dashboard': 'Monitoring dashboard', '/admin/users': 'User management', '/admin/risk-policies': 'Risk policies', '/admin/audit-logs': 'Audit logs', '/admin/feedback': 'Risk feedback', '/admin/ai-models': 'AI model metadata' }
 
   useEffect(() => {
@@ -617,6 +782,38 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
     finally { setBusy(false) }
   }
 
+  async function showRiskAssessments(level: 'low' | 'medium' | 'high') {
+    setSelectedRiskLevel(level)
+    setRiskDetailsLoading(true)
+    setRiskDetailsError('')
+    setRiskChatInput('')
+    setRiskChatMessages([])
+    try {
+      const response = await api.get<Record<string, unknown>[]>('/admin/risk-assessments')
+      setRiskAssessments(response.data)
+    } catch (error) {
+      setRiskDetailsError(errorMessage(error))
+    } finally {
+      setRiskDetailsLoading(false)
+    }
+  }
+
+  function sendRiskChatMessage(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!selectedRiskLevel || !riskChatInput.trim()) return
+
+    const level = selectedRiskLevel
+    const question = riskChatInput.trim()
+    const items = riskAssessments.filter((assessment) => String(assessment.risk_level).toLowerCase() === level)
+    const averageScore = items.length
+      ? Math.round(items.reduce((total, assessment) => total + Number(assessment.risk_score ?? 0), 0) / items.length * 100)
+      : null
+    const answer = `Dashboard ghi nhận ${String((dashboard?.risk_distribution as Record<string, unknown> | undefined)?.[level] ?? 0)} lượt ${level.toUpperCase()}. Trong tối đa ${items.length} kết quả gần đây đang tải, điểm rủi ro trung bình là ${averageScore === null ? 'chưa có dữ liệu' : `${averageScore}%`}. Đây là số liệu thống kê, không phải tư vấn quyết định bảo mật tự động.`
+
+    setRiskChatMessages((messages) => [...messages, { role: 'user', text: question }, { role: 'assistant', text: answer }])
+    setRiskChatInput('')
+  }
+
   async function createModel() {
     const name = window.prompt('Model name', 'Risk model')
     if (!name) return
@@ -636,7 +833,7 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
       <main className="console-content"><div className="console-heading"><div><div className="section-kicker">ROLE-PROTECTED · ADMIN</div><h1>{names[path] ?? 'Admin'}</h1><p>Management actions are checked by the backend on every request.</p></div>{path === '/admin/ai-models' && <button className="primary-button compact" onClick={() => void createModel()} disabled={busy}>+ Add model metadata</button>}</div>
         {path === '/admin/users' && <input className="admin-search" aria-label="Search users" placeholder="Search username, email or display name" value={search} onChange={(event) => setSearch(event.target.value)} />}
         <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
-        {path === '/admin/dashboard' && dashboard && <><div className="metric-grid">{[['Total users', userCounts?.total], ['Active users', userCounts?.active], ['Locked users', userCounts?.locked], ['Passkeys', dashboard.passkeys], ['Active sessions', dashboard.active_sessions], ['Blocked logins', dashboard.blocked_logins], ['Step-up events', dashboard.step_up_events], ['LOW assessments', riskCounts?.low], ['MEDIUM assessments', riskCounts?.medium], ['HIGH assessments', riskCounts?.high]].map(([label, value]) => <div className="metric-card" key={String(label)}><span>{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}</div><section className="data-card"><div className="data-card-heading">Recent login activity</div><DataTable rows={recent ?? []} columns={['username', 'ip_address', 'status', 'risk_level', 'decision', 'created_at']} /></section><section className="data-card"><div className="data-card-heading">Recent security alerts</div><DataTable rows={alerts ?? []} columns={['user_id', 'type', 'severity', 'message', 'created_at']} /></section></>}
+        {path === '/admin/dashboard' && dashboard && <><div className="metric-grid">{[['Total users', userCounts?.total], ['Active users', userCounts?.active], ['Locked users', userCounts?.locked], ['Passkeys', dashboard.passkeys], ['Active sessions', dashboard.active_sessions], ['Blocked logins', dashboard.blocked_logins], ['Step-up events', dashboard.step_up_events]].map(([label, value]) => <div className="metric-card" key={String(label)}><span>{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}{(['low', 'medium', 'high'] as const).map((level) => <button type="button" className={`metric-card risk-metric-card ${level} ${selectedRiskLevel === level ? 'selected' : ''}`} key={level} onClick={() => void showRiskAssessments(level)} aria-expanded={selectedRiskLevel === level} aria-controls="admin-risk-details"><span>{level.toUpperCase()} assessments · click for details</span><strong>{String(riskCounts?.[level] ?? 0)}</strong></button>)}</div>{selectedRiskLevel && <section className="data-card admin-risk-details" id="admin-risk-details"><div className="data-card-heading">{selectedRiskLevel.toUpperCase()} risk assessments</div><div className="assessment-stats"><div><span>Total assessments</span><strong>{String(riskCounts?.[selectedRiskLevel] ?? 0)}</strong></div><div><span>Average score · latest loaded results</span><strong>{(() => { const matching = riskAssessments.filter((assessment) => String(assessment.risk_level).toLowerCase() === selectedRiskLevel); return matching.length ? `${Math.round(matching.reduce((total, assessment) => total + Number(assessment.risk_score ?? 0), 0) / matching.length * 100)}%` : '—' })()}</strong></div><div><span>Loaded matching records</span><strong>{riskAssessments.filter((assessment) => String(assessment.risk_level).toLowerCase() === selectedRiskLevel).length}</strong></div><div><span>Displayed record limit</span><strong>100 latest</strong></div></div>{riskDetailsLoading ? <div className="empty-state">Loading risk assessments…</div> : riskDetailsError ? <div className="status-line" role="alert">{riskDetailsError}</div> : <DataTable rows={riskAssessments.filter((assessment) => String(assessment.risk_level).toLowerCase() === selectedRiskLevel)} columns={['username', 'risk_score', 'decision', 'is_simulated', 'created_at']} />}<section className="risk-chat" aria-label="Risk assessment chat"><div className="risk-chat-heading"><div><strong>Risk assistant</strong><span>Dashboard statistics · local demo</span></div><span className="simulation-tag">MOCK AI</span></div><div className="risk-chat-log" role="log" aria-live="polite">{riskChatMessages.length === 0 && <p className="risk-chat-welcome">Hỏi về số liệu của nhóm rủi ro {selectedRiskLevel.toUpperCase()} đang được hiển thị.</p>}{riskChatMessages.map((chatMessage, index) => <p key={`${index}-${chatMessage.role}`} className={`risk-chat-message ${chatMessage.role}`}><strong>{chatMessage.role === 'user' ? 'You' : 'Assistant'}</strong>{chatMessage.text}</p>)}</div><form className="risk-chat-form" onSubmit={sendRiskChatMessage}><input aria-label="Ask about risk statistics" value={riskChatInput} onChange={(event) => setRiskChatInput(event.target.value)} placeholder="Hỏi về số liệu rủi ro…" maxLength={500} /><button type="submit" disabled={!riskChatInput.trim() || riskDetailsLoading}>Send</button></form></section></section>}<section className="data-card"><div className="data-card-heading">Recent login activity</div><DataTable rows={recent ?? []} columns={['username', 'ip_address', 'status', 'risk_level', 'decision', 'created_at']} /></section><section className="data-card"><div className="data-card-heading">Recent security alerts</div><DataTable rows={alerts ?? []} columns={['user_id', 'type', 'severity', 'message', 'created_at']} renderActions={(row) => row.approval_available ? <button className="table-action" onClick={() => void action(() => api.post(`/admin/security-alerts/${row.id}/approve-device`), 'Device approved. Ask the user to retry Passkey login.')}>Approve device</button> : null} /></section></>}
         {path === '/admin/users' && <DataTable rows={rows} columns={['username', 'email', 'display_name', 'role', 'status', 'email_verified', 'failed_attempts', 'last_login_at', 'created_at']} renderActions={(row) => <select className="table-select" aria-label={`Change status for ${row.username}`} value={String(row.status)} onChange={(event) => void action(() => api.patch(`/admin/users/${row.id}/status`, { status: event.target.value }), 'User status updated.')}><option value="active">Active</option><option value="locked">Locked</option><option value="disabled">Disabled</option><option value="pending">Pending</option></select>} />}
         {path === '/admin/risk-policies' && <DataTable rows={rows} columns={['name', 'allow_threshold', 'deny_threshold', 'max_failed_attempts', 'lockout_minutes', 'step_up_methods', 'otp_ttl_seconds', 'session_ttl_minutes', 'blocked_countries', 'is_active']} renderActions={(row) => <button className="table-action" onClick={() => { const allow = window.prompt('Allow threshold (0-1)', String(row.allow_threshold)); const deny = window.prompt('Deny threshold (0-1)', String(row.deny_threshold)); if (allow && deny) void action(() => api.patch(`/admin/risk-policies/${row.id}`, { allow_threshold: Number(allow), deny_threshold: Number(deny) }), 'Risk policy thresholds updated.') }}>Edit thresholds</button>} />}
         {path === '/admin/audit-logs' && <DataTable rows={rows} columns={['id', 'actor_id', 'action', 'entity_type', 'entity_id', 'ip_address', 'details', 'created_at']} />}

@@ -11,6 +11,7 @@ from app.models.entities import (
     AIModel,
     AuditLog,
     Credential,
+    Device,
     LoginAttempt,
     RiskAssessment,
     RiskFeedback,
@@ -28,6 +29,35 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 
 def _audit(db: Session, actor: AuthenticatedUser, action: str, entity_type: str, entity_id: str, request: Request, details: dict | None = None) -> None:
     db.add(AuditLog(actor_id=actor.user.id, action=action, entity_type=entity_type, entity_id=entity_id, ip_address=client_ip(request), details=details or {}))
+
+
+def _alert_summary(db: Session, alert: SecurityAlert) -> dict[str, object]:
+    approval_available = False
+    if (
+        alert.type == "high_risk_login"
+        and alert.severity == "warning"
+        and alert.resolved_at is None
+        and alert.risk_assessment_id
+    ):
+        assessment = db.get(RiskAssessment, alert.risk_assessment_id)
+        if assessment is not None and assessment.explanation and assessment.explanation.get("engine") == "GEMINI AI":
+            attempt = db.get(LoginAttempt, assessment.login_attempt_id)
+            approval_available = bool(
+                attempt
+                and not attempt.is_simulated
+                and attempt.status == "step_up_required"
+                and attempt.device_id
+            )
+    return {
+        "id": str(alert.id),
+        "user_id": str(alert.user_id),
+        "type": alert.type,
+        "severity": alert.severity,
+        "message": alert.message,
+        "created_at": alert.created_at,
+        "resolved_at": alert.resolved_at,
+        "approval_available": approval_available,
+    }
 
 
 @router.get("/dashboard", summary="Get live security dashboard metrics")
@@ -51,7 +81,7 @@ def dashboard(_: AuthenticatedUser = Depends(require_admin), db: Session = Depen
         "step_up_events": step_up,
         "risk_distribution": risk_counts,
         "recent_logins": [{"id": str(attempt.id), "username": attempt.username_input, "ip_address": str(attempt.ip_address), "status": attempt.status, "created_at": attempt.created_at, "risk_level": assessment.risk_level if assessment else None, "decision": assessment.decision if assessment else None} for attempt, assessment in recent],
-        "recent_alerts": [{"id": str(alert.id), "user_id": str(alert.user_id), "type": alert.type, "severity": alert.severity, "message": alert.message, "created_at": alert.created_at} for alert in alerts],
+        "recent_alerts": [_alert_summary(db, alert) for alert in alerts],
     }
 
 
@@ -129,6 +159,50 @@ def list_risk_assessments(limit: int = Query(default=100, ge=1, le=500), _: Auth
         .limit(limit)
     ).all()
     return [{"id": str(assessment.id), "login_attempt_id": str(attempt.id), "user_id": str(attempt.user_id) if attempt.user_id else None, "username": attempt.username_input, "risk_score": float(assessment.risk_score), "risk_level": assessment.risk_level, "decision": assessment.decision, "is_simulated": attempt.is_simulated, "created_at": assessment.created_at} for assessment, attempt in rows]
+
+
+@router.post("/security-alerts/{alert_id}/approve-device", summary="Approve a flagged device for a future login retry")
+def approve_flagged_device(
+    alert_id: UUID,
+    request: Request,
+    actor: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    alert = db.get(SecurityAlert, alert_id)
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Security alert was not found")
+    if alert.type != "high_risk_login" or alert.severity != "warning" or alert.resolved_at is not None:
+        raise HTTPException(status_code=409, detail="This alert is not awaiting device review")
+    if alert.risk_assessment_id is None:
+        raise HTTPException(status_code=409, detail="The alert has no linked risk assessment")
+    assessment = db.get(RiskAssessment, alert.risk_assessment_id)
+    if assessment is None or assessment.explanation is None or assessment.explanation.get("engine") != "GEMINI AI":
+        raise HTTPException(status_code=409, detail="Only Gemini risk alerts can be approved here")
+    attempt = db.get(LoginAttempt, assessment.login_attempt_id)
+    if attempt is None or attempt.is_simulated or attempt.status != "step_up_required" or attempt.device_id is None:
+        raise HTTPException(status_code=409, detail="This alert has no eligible login device")
+    device = db.get(Device, attempt.device_id)
+    if device is None or device.user_id != alert.user_id:
+        raise HTTPException(status_code=409, detail="The login device is unavailable")
+
+    device.is_trusted = True
+    alert.is_read = True
+    alert.resolved_at = datetime.now(timezone.utc)
+    _audit(
+        db,
+        actor,
+        "gemini_risk_device_approved",
+        "security_alert",
+        str(alert.id),
+        request,
+        {"device_id": str(device.id), "login_attempt_id": str(attempt.id)},
+    )
+    db.commit()
+    return {
+        "success": True,
+        "message": "Device approved. The user must retry Passkey login.",
+        "device_id": str(device.id),
+    }
 
 
 @router.post("/risk-feedback", summary="Label an assessment as legitimate or fraud")

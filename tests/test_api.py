@@ -34,6 +34,8 @@ def test_required_auth_and_risk_contract_routes_are_documented() -> None:
         "/profile",
         "/profile/avatar",
         "/risk/evaluate",
+        "/risk/chat",
+        "/admin/security-alerts/{alert_id}/approve-device",
     }
     assert expected.issubset(paths)
 

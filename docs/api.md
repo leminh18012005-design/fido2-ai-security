@@ -35,9 +35,12 @@ Initial admin registration uses `/auth/passkey/register/options` with `username:
 ## Risk and tester
 
 - `POST /risk/evaluate` — evaluate and persist a pending login attempt with a linked `risk_assessment`.
+- `POST /risk/chat` — answer a user's FIDO2/security question using Gemini and up to 12 prior chat messages. Risk score, level, action and explanation can optionally be included as context; account identifiers, IP address and browser data are not sent. Configure `GEMINI_API_KEY` on the backend to enable AI replies.
 - `POST /tester/simulate` — record a LOW/MEDIUM/HIGH/CUSTOM mock scenario as `is_simulated=true`; it never creates a session.
 
-Login verification calls the same `RiskEngine` interface after FIDO2 verification. Only ALLOW creates a session immediately; STEP_UP creates a hashed OTP challenge and creates the session after correct OTP verification; BLOCK creates an alert and no session. API action `BLOCK` maps to database enum `deny`.
+Login verification calls the same `RiskEngine` interface after FIDO2 verification. Only ALLOW creates a session immediately; in mock mode STEP_UP creates a hashed OTP challenge, while BLOCK creates an alert and no session. API action `BLOCK` maps to database enum `deny`.
+
+With `MOCK_AI_ENABLED=false`, the backend uses Gemini after Passkey verification. It sends only a known-device flag, failed-attempt count for the last ten minutes, UTC login hour, and challenge duration. Gemini supplies a score and warning; backend policy thresholds determine the outcome. LOW allows login, HIGH blocks and alerts, and MEDIUM pauses login for admin review without creating a session or exposing a demo OTP. Admins can approve the flagged device for a future retry using `POST /admin/security-alerts/{alert_id}/approve-device`. Gemini unavailability fails closed with `503 RISK_EVALUATION_UNAVAILABLE`.
 
 ## User security
 
@@ -62,6 +65,7 @@ All routes in this section require a valid bearer token and are scoped to the si
 Every route checks `role == admin` in the backend.
 
 - `GET /admin/dashboard` — live user, passkey, session, risk and alert metrics.
+- `POST /admin/security-alerts/{alert_id}/approve-device` — approve a pending Gemini MEDIUM-risk device; the user must retry Passkey login.
 - `GET /admin/users` — search/paginate users.
 - `PATCH /admin/users/{user_id}/status` — change status and revoke sessions when locked/disabled.
 - `GET /admin/risk-policies` — list policies.
@@ -76,4 +80,4 @@ Every route checks `role == admin` in the backend.
 
 Session bearer tokens are returned once after ALLOW or a valid step-up; the database stores only their HMAC-SHA-256 hashes in `sessions.refresh_token_hash`. OTP and recovery-code values are also stored as keyed hashes. A logout request must carry the current token and matching `session_id`.
 
-Errors use `{success, message, error_code, details}`. The mock endpoint is explicitly labeled `DEMO / MOCK AI`; no real model is claimed.
+Errors use `{success, message, error_code, details}`. Mock mode is labeled `MOCK AI`; Gemini mode is labeled `GEMINI AI`.

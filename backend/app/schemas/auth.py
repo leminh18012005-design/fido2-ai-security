@@ -86,9 +86,12 @@ class LoginVerifyResponse(BaseModel):
     risk_score: float
     risk_level: Literal["LOW", "MEDIUM", "HIGH"]
     action: Literal["ALLOW", "STEP_UP", "BLOCK"]
+    engine: Literal["MOCK AI", "GEMINI AI"] = "MOCK AI"
+    explanation: str | None = None
     session_id: UUID | None = None
     access_token: str | None = None
     step_up_required: bool = False
+    manual_review_pending: bool = False
     step_up_challenge_id: UUID | None = None
     demo_otp: str | None = None
     message: str
