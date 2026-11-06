@@ -45,7 +45,16 @@ def _session(db: Session, user: User, method: str, request: Request) -> tuple[st
 
 @router.get("/features")
 def account_features(db: Session = Depends(get_db)) -> dict[str, object]:
-    return {"password": True, "google": get_settings().google_is_configured, "account_schema_ready": account_schema_ready(db)}
+    settings = get_settings()
+    return {
+        "password": True,
+        "google": settings.google_is_configured,
+        "account_schema_ready": account_schema_ready(db),
+        "risk_engine": "MOCK AI" if settings.mock_ai_enabled else "GEMINI AI",
+        "gemini_configured": bool(
+            settings.gemini_api_key and settings.gemini_api_key.get_secret_value().strip()
+        ),
+    }
 
 
 @router.post("/password/register")
