@@ -1,6 +1,7 @@
 import os
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
@@ -10,6 +11,8 @@ os.environ.setdefault("SESSION_SECRET", "local-validation-secret-not-for-use")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 from app.main import app, engine
+from app.database import get_db
+import app.routers.account as account_router
 
 
 def test_health_route() -> None:
@@ -69,3 +72,36 @@ def test_admin_routes_require_a_session() -> None:
     response = TestClient(app).get("/admin/users")
     assert response.status_code == 401
     assert response.json()["error_code"] == "HTTP_401"
+
+
+def test_password_registration_does_not_create_a_session(monkeypatch) -> None:
+    db = MagicMock()
+    db.scalar.return_value = None
+
+    def override_get_db():
+        yield db
+
+    def fail_session_creation(*args, **kwargs):
+        raise AssertionError("Registration must not create a session")
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_get_db)
+    monkeypatch.setattr(account_router, "require_account_schema", lambda _db: None)
+    monkeypatch.setattr(account_router, "hash_password", lambda _password: "hashed-password")
+    monkeypatch.setattr(account_router, "_session", fail_session_creation)
+
+    response = TestClient(app).post(
+        "/auth/password/register",
+        json={
+            "username": "new.user",
+            "email": "new.user@example.com",
+            "display_name": "New User",
+            "password": "LongEnough!Example123",
+            "confirm_password": "LongEnough!Example123",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    assert "access_token" not in response.json()
+    assert "session_id" not in response.json()
+    assert response.headers.get("set-cookie") is None

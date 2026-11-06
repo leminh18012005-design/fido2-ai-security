@@ -58,7 +58,7 @@ def account_features(db: Session = Depends(get_db)) -> dict[str, object]:
 
 
 @router.post("/password/register")
-def password_register(payload: PasswordRegisterRequest, request: Request, response: Response, db: Session = Depends(get_db)) -> dict[str, object]:
+def password_register(payload: PasswordRegisterRequest, db: Session = Depends(get_db)) -> dict[str, object]:
     require_account_schema(db)
     raw_password = payload.password.get_secret_value()
     error = password_policy_error(raw_password)
@@ -72,13 +72,11 @@ def password_register(payload: PasswordRegisterRequest, request: Request, respon
     try:
         db.flush()
         db.add(UserAccountExtension(user_id=user.id, password_hash=hash_password(raw_password)))
-        token, session = _session(db, user, "password", request)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Email hoặc tên người dùng đã được sử dụng.") from exc
-    set_auth_cookie(response, token, session.expires_at)
-    return {"success": True, "user_id": str(user.id), "session_id": str(session.id), "access_token": token, "role": user.role, "requires_password_setup": False}
+    return {"success": True, "user_id": str(user.id), "message": "Tạo tài khoản thành công. Vui lòng đăng nhập."}
 
 
 @router.post("/password/login")
