@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Moon, Sun } from 'lucide-react'
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import axios from 'axios'
 import { api } from './api'
+import { useTranslation } from 'react-i18next'
+import LanguageSwitcher from './LanguageSwitcher'
+import i18n from './i18n'
 
 type RiskResult = {
   success: boolean
@@ -155,7 +159,23 @@ function isProtectedPath(path: string): boolean {
     || (path.startsWith('/admin/') && path !== '/admin/setup')
 }
 
-export default function App() {
+type Theme = 'light' | 'dark'
+const ThemeContext = createContext<{ theme: Theme; toggleTheme: () => void }>({ theme: 'light', toggleTheme: () => undefined })
+function ThemeProvider({ children }: { children: ReactNode }) {
+  const [theme, setTheme] = useState<Theme>(() => document.documentElement.classList.contains('dark') ? 'dark' : 'light')
+  const toggleTheme = () => setTheme(current => current === 'light' ? 'dark' : 'light')
+  useEffect(() => { document.documentElement.classList.remove('light', 'dark'); document.documentElement.classList.add(theme); localStorage.setItem('fidoguard_theme', theme) }, [theme])
+  return <ThemeContext.Provider value={{ theme, toggleTheme }}>{children}</ThemeContext.Provider>
+}
+function ThemeSwitcher() {
+  const { theme, toggleTheme } = useContext(ThemeContext)
+  const { t } = useTranslation()
+  const label = theme === 'light' ? t('common.dark') : t('common.light')
+  return <button type="button" className="theme-switch" onClick={toggleTheme} aria-label={label} title={label}>{theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}<span>{label}</span></button>
+}
+
+function Application() {
+  const { t } = useTranslation()
   const [path, setPath] = useState(window.location.pathname)
   const [authChecking, setAuthChecking] = useState(() => isProtectedPath(window.location.pathname))
   const [mode, setMode] = useState<'login' | 'register'>('login')
@@ -443,14 +463,20 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <a className="brand" href="#home" aria-label="FIDO2 Security home"><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a>
-        <div className="topbar-right"><button className="quiet-button" onClick={() => navigate('/tester/simulation')}>Risk simulation</button><span className="demo-chip"><span className="pulse-dot" /> {riskEngine}</span><button className="quiet-button" onClick={logout} disabled={!activeSession || busy}>{activeSession ? 'Sign out' : 'No active session'}</button></div>
+        <div className="topbar-right">
+          <LanguageSwitcher />
+          <ThemeSwitcher />
+          <button className="quiet-button" onClick={() => navigate('/tester/simulation')}>{t('common.riskSimulation')}</button>
+          <span className="demo-chip"><span className="pulse-dot" /> {riskEngine}</span>
+          <button className="quiet-button" onClick={logout} disabled={!activeSession || busy}>{activeSession ? t('common.signOut') : t('common.noSession')}</button>
+        </div>
       </header>
 
       <main className="layout" id="home">
         <section className="hero-column">
           <div className="eyebrow"><span className="eyebrow-line" /> PASSWORDLESS SECURITY</div>
-          <h1>One tap.<br /><span>One trusted identity.</span></h1>
-          <p className="hero-copy">Sign in with a passkey protected by your device. Every verified login gets a risk check before a session is created.</p>
+          <h1>{t('pages.hero')}<br /><span>{t('pages.trustedIdentity')}</span></h1>
+          <p className="hero-copy">{t('pages.heroCopy')}</p>
           <div className="flow-card" aria-label="Authentication flow">
             <div className="flow-step"><span className="flow-icon">01</span><span><b>Verify your passkey</b><small>Origin, challenge and signature</small></span><i>✓</i></div><div className="flow-connector" />
             <div className="flow-step"><span className="flow-icon">02</span><span><b>Assess login risk</b><small>{riskEngine} engine</small></span><i>✓</i></div><div className="flow-connector" />
@@ -461,24 +487,27 @@ export default function App() {
 
         <section className="auth-column">
           <div className="auth-card">
-            <div className="card-heading"><div><div className="section-kicker">SECURE ACCESS</div><h2>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h2><p>{mode === 'login' ? method === 'password' ? 'Sign in with your username or email and password.' : 'Use your passkey to continue.' : 'Create an account with a password or passkey.'}</p></div><div className="shield-icon">✳</div></div>
-            <div className="mode-tabs" role="tablist" aria-label="Authentication mode"><button className={mode === 'login' ? 'selected' : ''} onClick={() => setMode('login')} role="tab" aria-selected={mode === 'login'}>Sign in</button><button className={mode === 'register' ? 'selected' : ''} onClick={() => setMode('register')} role="tab" aria-selected={mode === 'register'}>Register</button></div>
-            <div className="mode-tabs" role="tablist" aria-label="Sign-in method"><button className={method === 'password' ? 'selected' : ''} onClick={() => setMethod('password')} role="tab" aria-selected={method === 'password'}>Username / Email + Password</button><button className={method === 'passkey' ? 'selected' : ''} onClick={() => setMethod('passkey')} role="tab" aria-selected={method === 'passkey'}>Passkey</button></div>
+            <div className="card-heading"><div><div className="section-kicker">{t('auth.secureAccess')}</div><h2>{mode === 'login' ? t('auth.welcome') : t('auth.create')}</h2><p>{mode === 'login' ? method === 'password' ? t('auth.signInCopy') : t('auth.passkeyCopy') : t('auth.registerCopy')}</p></div><div className="shield-icon">✳</div></div>
+            <div className="mode-tabs" role="tablist" aria-label={t('auth.method')}><button className={mode === 'login' ? 'selected' : ''} onClick={() => setMode('login')} role="tab" aria-selected={mode === 'login'}>{t('auth.signIn')}</button><button className={mode === 'register' ? 'selected' : ''} onClick={() => setMode('register')} role="tab" aria-selected={mode === 'register'}>{t('auth.register')}</button></div>
+            <div className="mode-tabs" role="tablist" aria-label={t('auth.method')}><button className={method === 'password' ? 'selected' : ''} onClick={() => setMethod('password')} role="tab" aria-selected={method === 'password'}>{t('auth.passwordMethod')}</button><button className={method === 'passkey' ? 'selected' : ''} onClick={() => setMethod('passkey')} role="tab" aria-selected={method === 'passkey'}>{t('auth.passkey')}</button></div>
             <form className="auth-form" onSubmit={(event) => { event.preventDefault(); void (method === 'password' ? submitPassword() : mode === 'login' ? loginWithPasskey() : registerPasskey()) }}>
-              <label htmlFor="username">{mode === 'login' ? 'Username or email' : 'Username'}</label><input id="username" autoComplete="username webauthn" value={username} onChange={(event) => setUsername(event.target.value)} placeholder={mode === 'login' ? 'Enter username or email' : 'e.g. minh.nguyen'} required />
-              {mode === 'register' && <><label htmlFor="email">Email</label><input id="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></>}
-              {mode === 'register' && <><label htmlFor="displayName">Display name</label><input id="displayName" autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Your name" required /></>}
-              {method === 'password' && <><label htmlFor="password">Password</label><input id="password" type={showPassword ? 'text' : 'password'} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} minLength={mode === 'register' ? 12 : 1} maxLength={128} required /><button type="button" className="recovery-link" aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}>{showPassword ? 'Hide password' : 'Show password'}</button>{mode === 'register' && <><label htmlFor="confirmPassword">Confirm password</label><input id="confirmPassword" type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={12} maxLength={128} required /></>}</>}
+              <label htmlFor="username">{mode === 'login' ? t('auth.usernameEmail') : t('auth.username')}</label><input id="username" autoComplete="username webauthn" value={username} onChange={(event) => setUsername(event.target.value)} placeholder={mode === 'login' ? t('auth.enterUsername') : 'e.g. minh.nguyen'} required />
+              {mode === 'register' && <><label htmlFor="email">{t('auth.email')}</label><input id="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></>}
+              {mode === 'register' && <><label htmlFor="displayName">{t('auth.displayName')}</label><input id="displayName" autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder={t('auth.displayName')} required /></>}
+              {method === 'password' && <><label htmlFor="password">{t('auth.password')}</label><input id="password" type={showPassword ? 'text' : 'password'} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} minLength={mode === 'register' ? 12 : 1} maxLength={128} required /><button type="button" className="recovery-link" aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}>{showPassword ? t('auth.hidePassword') : t('auth.showPassword')}</button>{mode === 'register' && <><label htmlFor="confirmPassword">{t('auth.confirmPassword')}</label><input id="confirmPassword" type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={12} maxLength={128} required /></>}</>}
+              
               {method === 'passkey' && mode === 'login' && riskEngine === 'MOCK AI' && <><label htmlFor="riskScenario">Risk scenario <span className="field-hint">MOCK ONLY</span></label><select id="riskScenario" value={demoScenario} onChange={(event) => setDemoScenario(event.target.value)}><option value="">Automatic (localhost → LOW)</option><option value="LOW">LOW · ALLOW</option><option value="MEDIUM">MEDIUM · STEP_UP</option><option value="HIGH">HIGH · BLOCK</option></select></>}
               {method === 'passkey' && mode === 'login' && riskEngine === 'GEMINI AI' && <p className="field-hint">{geminiConfigured ? 'Gemini analyzes risk automatically after Passkey verification.' : 'Gemini is selected, but GEMINI_API_KEY is not configured in the backend.'}</p>}
-              <button className="primary-button" type="submit" disabled={busy || (method === 'password' ? !username || !password || (mode === 'register' && (!email || !displayName || !confirmPassword)) : mode === 'login' ? !username : !username || !email || !displayName)}><span>{busy ? 'Please wait…' : method === 'password' ? mode === 'login' ? 'Sign In' : 'Create password account' : mode === 'login' ? 'Continue with passkey' : 'Create account & passkey'}</span><span aria-hidden="true">↗</span></button>
+              
+              <button className="primary-button" type="submit" disabled={busy || (method === 'password' ? !username || !password || (mode === 'register' && (!email || !displayName || !confirmPassword)) : mode === 'login' ? !username : !username || !email || !displayName)}><span>{busy ? t('auth.pleaseWait') : method === 'password' ? mode === 'login' ? t('auth.signIn') : t('auth.createPasswordAccount') : mode === 'login' ? t('auth.continuePasskey') : t('auth.createPasskey')}</span><span aria-hidden="true">↗</span></button>
             </form>
-            {googleAvailable && <button className="recovery-link" type="button" onClick={() => { window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/start` }}>Continue with Google</button>}
+            {googleAvailable && <button className="recovery-link" type="button" onClick={() => { window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/start` }}>{t('pages.google')}</button>}
             <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
             {userId && <div className="account-note">Account ID <code>{userId}</code></div>}
-            {recoveryCode && <div className="recovery-code-note"><b>Save this one-time recovery code</b><code>{recoveryCode}</code><small>The database stores only its hash. This code is shown only now.</small><button type="button" className="recovery-link" onClick={() => setRecoveryCode('')}>I saved it · hide code</button></div>}
-            {mode === 'login' && <button className="recovery-link" type="button" onClick={() => navigate('/recovery')}>Lost access to your passkey? Recover account</button>}
-            {mode === 'login' && <button className="recovery-link admin-setup-link" type="button" onClick={() => navigate('/admin/setup')}>First-time local admin passkey setup</button>}
+            {recoveryCode && <div className="recovery-code-note"><b>{t('pages.saveRecovery')}</b><code>{recoveryCode}</code><small>{t('pages.hashOnly')}</small><button type="button" className="recovery-link" onClick={() => setRecoveryCode('')}>{t('pages.savedHide')}</button></div>}
+            {mode === 'login' && <button className="recovery-link" type="button" onClick={() => navigate('/recovery')}>{t('pages.recover')}</button>}
+            {mode === 'login' && <button className="recovery-link admin-setup-link" type="button" onClick={() => navigate('/admin/setup')}>{t('pages.adminSetup')}</button>}
+            
             {result && <section className={`risk-panel ${riskClass} login-risk-panel`} aria-label="Risk assessment result. Click to view statistics and chat." aria-expanded={loginRiskDetailsOpen} tabIndex={0} onClick={(event) => {
               const target = event.target
               if (target instanceof Element && target.closest('button, input, form, .login-risk-details')) return
@@ -518,6 +547,8 @@ export default function App() {
     </div>
   )
 }
+
+export default function App() { return <ThemeProvider><Application /></ThemeProvider> }
 
 function TesterPanel({ onBack, onRiskAssessment }: { onBack: () => void; onRiskAssessment: (context: RiskChatContext | null) => void }) {
   const [username, setUsername] = useState('demo')
@@ -635,6 +666,7 @@ function AdminSetupPanel({ onBack }: { onBack: () => void }) {
 }
 
 function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPasswordSetupComplete }: { path: string; onNavigate: (path: string) => void; onSignOut: () => Promise<void>; requiresPasswordSetup: boolean; onPasswordSetupComplete: () => void }) {
+  const { t } = useTranslation()
   const [data, setData] = useState<Record<string, unknown>[]>([])
   const [summary, setSummary] = useState<Record<string, unknown> | null>(null)
   const [profile, setProfile] = useState<Record<string, unknown> | null>(null)
@@ -692,13 +724,13 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
     finally { setBusy(false) }
   }
 
-  const title: Record<string, string> = { '/dashboard': 'Security overview', '/profile': 'Your account', '/passkeys': 'Passkey management', '/devices': 'Devices', '/sessions': 'Sessions', '/security': 'Login history & alerts', '/alerts': 'Login history & alerts' }
-  const navItems = [['/dashboard', 'Overview'], ['/profile', 'Profile'], ['/passkeys', 'Passkeys'], ['/devices', 'Devices'], ['/sessions', 'Sessions'], ['/security', 'Security history']] as const
+  const title: Record<string, string> = { '/dashboard': t('pages.accountDetails'), '/profile': t('pages.profile'), '/passkeys': t('nav.passkeys'), '/devices': t('nav.devices'), '/sessions': t('nav.sessions'), '/security': `${t('pages.loginHistory')} & ${t('pages.alerts')}`, '/alerts': `${t('pages.loginHistory')} & ${t('pages.alerts')}` }
+  const navItems = [['/dashboard', t('nav.dashboard')], ['/profile', t('nav.profile')], ['/passkeys', t('nav.passkeys')], ['/devices', t('nav.devices')], ['/sessions', t('nav.sessions')], ['/security', t('nav.security')]] as const
 
   return <div className="app-shell console-shell">
-    <header className="topbar"><a className="brand" href="/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><span className="demo-chip"><span className="pulse-dot" /> DEMO / MOCK AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
-    <div className="console-layout"><aside className="console-nav"><div className="section-kicker">ACCOUNT</div>{navItems.map(([href, label]) => <button key={href} disabled={requiresPasswordSetup && href !== '/profile'} className={path === href || (href === '/security' && path === '/alerts') ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}<div className="console-nav-divider" /><button disabled={requiresPasswordSetup} onClick={() => onNavigate('/tester/simulation')}>Risk simulation</button></aside>
-      <main className="console-content"><div className="console-heading"><div><div className="section-kicker">FIDO2 SECURITY CONSOLE</div><h1>{title[path] ?? 'Security overview'}</h1><p>{profile ? `Signed in as ${String(profile.display_name)} · ${String(profile.role)}` : 'Your authentication activity and account protections.'}</p></div>{path === '/passkeys' && <button className="primary-button compact" onClick={() => void addPasskey()} disabled={busy}>+ Add passkey</button>}{path === '/sessions' && <button className="danger-button" onClick={() => void doAction(() => api.post('/sessions/logout-all'), 'All sessions revoked.')} disabled={busy}>Logout all</button>}</div>
+    <header className="topbar"><a className="brand" href="/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> DEMO / MOCK AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
+    <div className="console-layout"><aside className="console-nav"><div className="section-kicker">{t('pages.account')}</div>{navItems.map(([href, label]) => <button key={href} disabled={requiresPasswordSetup && href !== '/profile'} className={path === href || (href === '/security' && path === '/alerts') ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}<div className="console-nav-divider" /><button disabled={requiresPasswordSetup} onClick={() => onNavigate('/tester/simulation')}>{t('common.riskSimulation')}</button></aside>
+      <main className="console-content"><div className="console-heading"><div><div className="section-kicker">{t('pages.console')}</div><h1>{title[path] ?? t('pages.accountDetails')}</h1><p>{profile ? `${t('pages.signedIn')} ${String(profile.display_name)} · ${String(profile.role)}` : t('pages.protections')}</p></div>{path === '/passkeys' && <button className="primary-button compact" onClick={() => void addPasskey()} disabled={busy}>{t('pages.addPasskey')}</button>}{path === '/sessions' && <button className="danger-button" onClick={() => void doAction(() => api.post('/sessions/logout-all'), t('pages.logoutAll'))} disabled={busy}>{t('pages.logoutAll')}</button>}</div>
         {requiresPasswordSetup && <div className="password-required-banner" role="alert"><strong>Tài khoản của bạn chưa có mật khẩu!</strong><span>Hãy thiết lập mật khẩu để tiếp tục sử dụng các tính năng.</span><button onClick={() => onNavigate('/profile')}>Thiết lập ngay</button></div>}
         <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
         {path === '/dashboard' && summary && <><div className="metric-grid">{[['Passkeys', summary.passkeys], ['Devices', summary.devices], ['Active sessions', summary.active_sessions], ['Unread alerts', summary.unread_alerts]].map(([label, value]) => <div className="metric-card" key={String(label)}><span>{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}</div><section className="data-card"><div className="data-card-heading">Account details</div><div className="profile-row"><span>Username</span><b>{String(profile?.username ?? '')}</b></div><div className="profile-row"><span>Email</span><b>{String(profile?.email ?? '')}</b></div><div className="profile-row"><span>Account status</span><b>{String(profile?.status ?? '')}</b></div><div className="profile-row"><span>Last successful login</span><b>{String(summary.last_successful_login ?? 'No successful login recorded')}</b></div></section></>}
@@ -786,24 +818,44 @@ function ProfileEditor({ profile, requiresPasswordSetup, onPasswordSetupComplete
 }
 
 function DataTable({ rows, columns, renderActions }: { rows: Record<string, unknown>[]; columns: string[]; renderActions?: (row: Record<string, unknown>) => React.ReactNode }) {
-  if (!rows.length) return <div className="empty-state">Nothing to show yet.</div>
-  return <div className="table-scroll"><table><thead><tr>{columns.map((column) => <th key={column}>{column.replaceAll('_', ' ')}</th>)}{renderActions && <th>Actions</th>}</tr></thead><tbody>{rows.map((row, index) => <tr key={String(row.id ?? index)}>{columns.map((column) => <td key={column}>{row[column] == null || row[column] === '' ? '—' : String(row[column])}</td>)}{renderActions && <td className="actions-cell">{renderActions(row)}</td>}</tr>)}</tbody></table></div>
+  const { t } = useTranslation()
+  if (!rows.length) return <div className="empty-state">{t('pages.noData')}</div>
+  const displayValue = (value: unknown) => {
+    if (typeof value === 'boolean') return t(`pages.status_${value}`)
+    if (typeof value === 'string') {
+      const normalized = value.toLowerCase().replaceAll('-', '_').replaceAll(' ', '_')
+      const key = `pages.status_${normalized}`
+      return i18n.exists(key) ? t(key) : value
+    }
+    return String(value)
+  }
+  return <div className="table-scroll"><table><thead><tr>{columns.map((column) => <th key={column}>{i18n.exists(`pages.column_${column}`) ? t(`pages.column_${column}`) : column.replaceAll('_', ' ')}</th>)}{renderActions && <th>{t('pages.tableActions')}</th>}</tr></thead><tbody>{rows.map((row, index) => <tr key={String(row.id ?? index)}>{columns.map((column) => <td key={column}>{row[column] == null || row[column] === '' ? '—' : displayValue(row[column])}</td>)}{renderActions && <td className="actions-cell">{renderActions(row)}</td>}</tr>)}</tbody></table></div>
 }
 
 function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigate: (path: string) => void; onSignOut: () => Promise<void> }) {
+  const { t } = useTranslation()
   const [rows, setRows] = useState<Record<string, unknown>[]>([])
   const [dashboard, setDashboard] = useState<Record<string, unknown> | null>(null)
   const [message, setMessage] = useState('Loading administrator data...')
   const [busy, setBusy] = useState(false)
   const [reload, setReload] = useState(0)
   const [search, setSearch] = useState('')
+  
   const [selectedRiskLevel, setSelectedRiskLevel] = useState<'low' | 'medium' | 'high' | null>(null)
   const [riskAssessments, setRiskAssessments] = useState<Record<string, unknown>[]>([])
   const [riskDetailsLoading, setRiskDetailsLoading] = useState(false)
   const [riskDetailsError, setRiskDetailsError] = useState('')
   const [riskChatInput, setRiskChatInput] = useState('')
   const [riskChatMessages, setRiskChatMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([])
-  const names: Record<string, string> = { '/admin/dashboard': 'Monitoring dashboard', '/admin/users': 'User management', '/admin/risk-policies': 'Risk policies', '/admin/audit-logs': 'Audit logs', '/admin/feedback': 'Risk feedback', '/admin/ai-models': 'AI model metadata' }
+  
+  const names: Record<string, string> = { 
+    '/admin/dashboard': t('pages.monitoring'), 
+    '/admin/users': t('pages.userManagement'), 
+    '/admin/risk-policies': t('pages.riskPolicies'), 
+    '/admin/audit-logs': t('pages.auditLogs'), 
+    '/admin/feedback': t('pages.riskFeedback'), 
+    '/admin/ai-models': t('pages.modelMetadata') 
+  }
 
   useEffect(() => {
     let alive = true
@@ -876,18 +928,20 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
     void action(() => api.post('/admin/ai-models', { name, version, algorithm: 'external-service', artifact_path: 'metadata-only', feature_schema: {}, status: 'training' }), 'Model metadata saved.')
   }
 
-  const nav = [['/admin/dashboard', 'Dashboard'], ['/admin/users', 'Users'], ['/admin/risk-policies', 'Risk policies'], ['/admin/audit-logs', 'Audit logs'], ['/admin/feedback', 'Risk feedback'], ['/admin/ai-models', 'AI models']] as const
+  const nav = [['/admin/dashboard', t('nav.dashboard')], ['/admin/users', t('nav.users')], ['/admin/risk-policies', t('nav.policies')], ['/admin/audit-logs', t('nav.audit')], ['/admin/feedback', t('nav.feedback')], ['/admin/ai-models', t('nav.models')]] as const
   const riskCounts = dashboard?.risk_distribution as Record<string, unknown> | undefined
   const userCounts = dashboard?.users as Record<string, unknown> | undefined
   const recent = dashboard?.recent_logins as Record<string, unknown>[] | undefined
   const alerts = dashboard?.recent_alerts as Record<string, unknown>[] | undefined
 
-  return <div className="app-shell console-shell"><header className="topbar"><a className="brand" href="/admin/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/admin/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><span className="demo-chip"><span className="pulse-dot" /> ADMIN · MOCK AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
-    <div className="console-layout"><aside className="console-nav"><div className="section-kicker">ADMINISTRATION</div>{nav.map(([href, label]) => <button key={href} className={path === href ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}</aside>
-      <main className="console-content"><div className="console-heading"><div><div className="section-kicker">ROLE-PROTECTED · ADMIN</div><h1>{names[path] ?? 'Admin'}</h1><p>Management actions are checked by the backend on every request.</p></div>{path === '/admin/ai-models' && <button className="primary-button compact" onClick={() => void createModel()} disabled={busy}>+ Add model metadata</button>}</div>
+  return <div className="app-shell console-shell"><header className="topbar"><a className="brand" href="/admin/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/admin/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> ADMIN · MOCK AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
+    <div className="console-layout"><aside className="console-nav"><div className="section-kicker">{t('nav.admin')}</div>{nav.map(([href, label]) => <button key={href} title={label} aria-label={label} className={path === href ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}</aside>
+      <main className="console-content"><div className="console-heading"><div><div className="section-kicker">{t('pages.adminRole')}</div><h1>{names[path] ?? t('nav.admin')}</h1><p>{t('pages.adminCopy')}</p></div>{path === '/admin/ai-models' && <button className="primary-button compact" onClick={() => void createModel()} disabled={busy}>{t('pages.addModel')}</button>}</div>
         {path === '/admin/users' && <input className="admin-search" aria-label="Search users" placeholder="Search username, email or display name" value={search} onChange={(event) => setSearch(event.target.value)} />}
         <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
+        
         {path === '/admin/dashboard' && dashboard && <><div className="metric-grid">{[['Total users', userCounts?.total], ['Active users', userCounts?.active], ['Locked users', userCounts?.locked], ['Passkeys', dashboard.passkeys], ['Active sessions', dashboard.active_sessions], ['Blocked logins', dashboard.blocked_logins], ['Step-up events', dashboard.step_up_events]].map(([label, value]) => <div className="metric-card" key={String(label)}><span>{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}{(['low', 'medium', 'high'] as const).map((level) => <button type="button" className={`metric-card risk-metric-card ${level} ${selectedRiskLevel === level ? 'selected' : ''}`} key={level} onClick={() => void showRiskAssessments(level)} aria-expanded={selectedRiskLevel === level} aria-controls="admin-risk-details"><span>{level.toUpperCase()} assessments · click for details</span><strong>{String(riskCounts?.[level] ?? 0)}</strong></button>)}</div>{selectedRiskLevel && <section className="data-card admin-risk-details" id="admin-risk-details"><div className="data-card-heading">{selectedRiskLevel.toUpperCase()} risk assessments</div><div className="assessment-stats"><div><span>Total assessments</span><strong>{String(riskCounts?.[selectedRiskLevel] ?? 0)}</strong></div><div><span>Average score · latest loaded results</span><strong>{(() => { const matching = riskAssessments.filter((assessment) => String(assessment.risk_level).toLowerCase() === selectedRiskLevel); return matching.length ? `${Math.round(matching.reduce((total, assessment) => total + Number(assessment.risk_score ?? 0), 0) / matching.length * 100)}%` : '—' })()}</strong></div><div><span>Loaded matching records</span><strong>{riskAssessments.filter((assessment) => String(assessment.risk_level).toLowerCase() === selectedRiskLevel).length}</strong></div><div><span>Displayed record limit</span><strong>100 latest</strong></div></div>{riskDetailsLoading ? <div className="empty-state">Loading risk assessments…</div> : riskDetailsError ? <div className="status-line" role="alert">{riskDetailsError}</div> : <DataTable rows={riskAssessments.filter((assessment) => String(assessment.risk_level).toLowerCase() === selectedRiskLevel)} columns={['username', 'risk_score', 'decision', 'is_simulated', 'created_at']} />}<section className="risk-chat" aria-label="Risk assessment chat"><div className="risk-chat-heading"><div><strong>Risk assistant</strong><span>Dashboard statistics · local demo</span></div><span className="simulation-tag">MOCK AI</span></div><div className="risk-chat-log" role="log" aria-live="polite">{riskChatMessages.length === 0 && <p className="risk-chat-welcome">Hỏi về số liệu của nhóm rủi ro {selectedRiskLevel.toUpperCase()} đang được hiển thị.</p>}{riskChatMessages.map((chatMessage, index) => <p key={`${index}-${chatMessage.role}`} className={`risk-chat-message ${chatMessage.role}`}><strong>{chatMessage.role === 'user' ? 'You' : 'Assistant'}</strong>{chatMessage.text}</p>)}</div><form className="risk-chat-form" onSubmit={sendRiskChatMessage}><input aria-label="Ask about risk statistics" value={riskChatInput} onChange={(event) => setRiskChatInput(event.target.value)} placeholder="Hỏi về số liệu rủi ro…" maxLength={500} /><button type="submit" disabled={!riskChatInput.trim() || riskDetailsLoading}>Send</button></form></section></section>}<section className="data-card"><div className="data-card-heading">Recent login activity</div><DataTable rows={recent ?? []} columns={['username', 'ip_address', 'status', 'risk_level', 'decision', 'created_at']} /></section><section className="data-card"><div className="data-card-heading">Recent security alerts</div><DataTable rows={alerts ?? []} columns={['user_id', 'type', 'severity', 'message', 'created_at']} renderActions={(row) => row.approval_available ? <button className="table-action" onClick={() => void action(() => api.post(`/admin/security-alerts/${row.id}/approve-device`), 'Device approved. Ask the user to retry Passkey login.')}>Approve device</button> : null} /></section></>}
+        
         {path === '/admin/users' && <DataTable rows={rows} columns={['username', 'email', 'display_name', 'role', 'status', 'email_verified', 'failed_attempts', 'last_login_at', 'created_at']} renderActions={(row) => <select className="table-select" aria-label={`Change status for ${row.username}`} value={String(row.status)} onChange={(event) => void action(() => api.patch(`/admin/users/${row.id}/status`, { status: event.target.value }), 'User status updated.')}><option value="active">Active</option><option value="locked">Locked</option><option value="disabled">Disabled</option><option value="pending">Pending</option></select>} />}
         {path === '/admin/risk-policies' && <DataTable rows={rows} columns={['name', 'allow_threshold', 'deny_threshold', 'max_failed_attempts', 'lockout_minutes', 'step_up_methods', 'otp_ttl_seconds', 'session_ttl_minutes', 'blocked_countries', 'is_active']} renderActions={(row) => <button className="table-action" onClick={() => { const allow = window.prompt('Allow threshold (0-1)', String(row.allow_threshold)); const deny = window.prompt('Deny threshold (0-1)', String(row.deny_threshold)); if (allow && deny) void action(() => api.patch(`/admin/risk-policies/${row.id}`, { allow_threshold: Number(allow), deny_threshold: Number(deny) }), 'Risk policy thresholds updated.') }}>Edit thresholds</button>} />}
         {path === '/admin/audit-logs' && <DataTable rows={rows} columns={['id', 'actor_id', 'action', 'entity_type', 'entity_id', 'ip_address', 'details', 'created_at']} />}
