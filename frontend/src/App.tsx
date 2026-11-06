@@ -150,8 +150,14 @@ function RiskChatWidget({ context, engine }: { context: RiskChatContext | null; 
   </>
 }
 
+function isProtectedPath(path: string): boolean {
+  return ['/dashboard', '/passkeys', '/devices', '/sessions', '/security', '/alerts', '/profile'].includes(path)
+    || (path.startsWith('/admin/') && path !== '/admin/setup')
+}
+
 export default function App() {
   const [path, setPath] = useState(window.location.pathname)
+  const [authChecking, setAuthChecking] = useState(() => isProtectedPath(window.location.pathname))
   const [mode, setMode] = useState<'login' | 'register'>('login')
   const [method, setMethod] = useState<'passkey' | 'password'>('password')
   const [password, setPassword] = useState('')
@@ -198,7 +204,11 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    const onPopState = () => setPath(window.location.pathname)
+    const onPopState = () => {
+      const nextPath = window.location.pathname
+      setAuthChecking(isProtectedPath(nextPath))
+      setPath(nextPath)
+    }
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
@@ -214,22 +224,51 @@ export default function App() {
       setRequiresPasswordSetup(needsSetup)
       const target = needsSetup ? '/profile' : response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard'
       window.history.replaceState({}, '', target)
+      setAuthChecking(isProtectedPath(target))
       setPath(target)
       showSuccess(new URLSearchParams(window.location.search).get('linked') ? 'Google đã được liên kết với tài khoản.' : 'Đăng nhập Google thành công.')
     }).catch((error) => { window.history.replaceState({}, '', '/login'); setPath('/login'); setMessage(errorMessage(error)) })
   }, [])
 
   useEffect(() => {
-    if (!activeSession) return
+    if (!isProtectedPath(path)) {
+      setAuthChecking(false)
+      return
+    }
+
+    let alive = true
+    setAuthChecking(true)
     api.get('/auth/me').then((response) => {
+      if (!alive) return
+      if (response.data.session_id) {
+        sessionStorage.setItem('session_id', response.data.session_id)
+        setActiveSession(response.data.session_id)
+      }
       const needsSetup = Boolean(response.data.requires_password_setup)
       setRequiresPasswordSetup(needsSetup)
-      if (needsSetup && path !== '/profile') {
+      if (path.startsWith('/admin/') && response.data.role !== 'admin') {
+        window.history.replaceState({}, '', '/dashboard')
+        setPath('/dashboard')
+        setMessage('Administrator access is required.')
+      } else if (needsSetup && path !== '/profile') {
         window.history.replaceState({}, '', '/profile')
         setPath('/profile')
       }
-    }).catch(() => undefined)
-  }, [activeSession])
+    }).catch((error) => {
+      if (!alive) return
+      sessionStorage.removeItem('session_token')
+      sessionStorage.removeItem('session_id')
+      setActiveSession('')
+      setRequiresPasswordSetup(false)
+      window.history.replaceState({}, '', '/login')
+      setPath('/login')
+      setMessage(errorMessage(error))
+    }).finally(() => {
+      if (alive) setAuthChecking(false)
+    })
+
+    return () => { alive = false }
+  }, [activeSession, path])
 
   useEffect(() => {
     if (requiresPasswordSetup && path !== '/profile' && path !== '/login') {
@@ -241,6 +280,7 @@ export default function App() {
   function navigate(nextPath: string) {
     if (requiresPasswordSetup && nextPath !== '/profile' && nextPath !== '/login') nextPath = '/profile'
     window.history.pushState({}, '', nextPath)
+    setAuthChecking(isProtectedPath(nextPath))
     setPath(nextPath)
   }
 
@@ -317,18 +357,27 @@ export default function App() {
   }
 
   async function submitPassword() {
+    const registering = mode === 'register'
     setBusy(true)
-    setMessage(mode === 'register' ? 'Creating your account...' : 'Signing in...')
+    setMessage(registering ? 'Creating your account...' : 'Signing in...')
     try {
-      const response = mode === 'register'
+      const response = registering
         ? await api.post('/auth/password/register', { username, email, display_name: displayName, password, confirm_password: confirmPassword })
         : await api.post('/auth/password/login', { identifier: username, password })
       const data = response.data
+      if (registering) {
+        setMode('login')
+        setPassword('')
+        setConfirmPassword('')
+        setMessage('Tạo tài khoản thành công. Vui lòng đăng nhập bằng tài khoản vừa tạo.')
+        showSuccess('Tạo tài khoản thành công. Vui lòng đăng nhập.')
+        return
+      }
       if (data.access_token) sessionStorage.setItem('session_token', data.access_token)
       sessionStorage.setItem('session_id', data.session_id)
       setActiveSession(data.session_id)
       setRequiresPasswordSetup(Boolean(data.requires_password_setup))
-      showSuccess(mode === 'register' ? 'Tạo tài khoản thành công.' : 'Đăng nhập thành công.')
+      showSuccess('Đăng nhập thành công.')
       const target = data.requires_password_setup ? '/profile' : data.role === 'admin' ? '/admin/dashboard' : '/dashboard'
       navigate(target)
     } catch (error) { setMessage(errorMessage(error)) }
@@ -375,6 +424,10 @@ export default function App() {
     } finally {
       setBusy(false)
     }
+  }
+
+  if (isProtectedPath(path) && authChecking) {
+    return <div className="app-shell"><main className="layout"><p role="status">Checking your session...</p></main></div>
   }
 
   if (path === '/tester/simulation') return <AppPage chatContext={chatContext} engine={riskEngine}><TesterPanel onBack={() => navigate('/login')} onRiskAssessment={setChatContext} /></AppPage>
@@ -461,6 +514,7 @@ export default function App() {
       </main>
       <footer className="footer"><span>FIDO GUARD <i>·</i> PASSKEY SECURITY CONSOLE</span><span>BUILT FOR TRUST, DESIGNED FOR PEOPLE</span></footer>
       <RiskChatWidget context={chatContext} engine={riskEngine} />
+      {successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}
     </div>
   )
 }

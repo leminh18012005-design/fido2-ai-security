@@ -16,7 +16,7 @@ Do not run this against production without a reviewed backup and deployment plan
 
 ## Passwords
 
-Registration and password login use `/auth/password/register` and `/auth/password/login`. Login accepts a username or email in the `identifier` field (the legacy `email` key remains accepted). Passwords are Argon2id hashes, with a 12–128 character policy. Five consecutive failures for an existing account lock it for 15 minutes. Login sessions use the existing `sessions` table and support both the legacy bearer token and the HttpOnly cookie.
+Registration and password login use `/auth/password/register` and `/auth/password/login`. Registration creates the account but does not create a session or sign the user in; the user must sign in separately. Login accepts a username or email in the `identifier` field (the legacy `email` key remains accepted). Passwords are Argon2id hashes, with a 12–128 character policy. Five consecutive failures for an existing account lock it for 15 minutes. Login sessions use the existing `sessions` table and support both the legacy bearer token and the HttpOnly cookie.
 
 Once the account migration is applied, existing Passkey-only and Google-only accounts receive `requires_password_setup: true` from account/session responses until they set a password in Profile → Security. The frontend redirects them to Profile, shows a red warning, and disables other navigation. The backend also blocks authenticated feature endpoints during this state while permitting `/auth/me`, Profile, password setup, and logout.
 

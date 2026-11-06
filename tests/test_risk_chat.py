@@ -132,6 +132,14 @@ def test_gemini_chat_supports_general_security_questions_without_assessment(monk
     assert "passkey" in answer.lower()
     instruction = request_bodies[0]["systemInstruction"]["parts"][0]["text"]
     assert "No specific risk assessment is attached" in instruction
+    assert "Do not answer an app-usage question with a generic description" in instruction
+    assert "password registration creates the account but does not sign the user in" in instruction
+    assert "username or email and password" in instruction
+    assert "Overview shows the signed-in account's passkey, device, active-session" in instruction
+    assert "cannot revoke their last active passkey" in instruction
+    assert "Risk simulation records a MOCK simulated attempt only" in instruction
+    assert "AI models lists/adds model metadata only" in instruction
+    assert "does not itself retrain a model" in instruction
 
 
 @pytest.mark.parametrize(
