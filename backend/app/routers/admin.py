@@ -12,19 +12,72 @@ from app.models.entities import (
     AuditLog,
     Credential,
     Device,
+    DeviceTrustPolicy,
+    DeviceTrustScore,
     LoginAttempt,
     RiskAssessment,
     RiskFeedback,
     RiskPolicy,
+    SecurityPolicyHistory,
     SecurityAlert,
     User,
     UserSession,
 )
-from app.schemas.admin import AIModelCreate, RiskFeedbackCreate, RiskPolicyUpdate, UserStatusUpdate
+from app.schemas.admin import AIModelCreate, DeviceTrustPolicyUpdate, RiskFeedbackCreate, RiskPolicyUpdate, UserStatusUpdate
 from app.security import AuthenticatedUser, require_admin
 from app.utils.request import client_ip
+from app.services.device_lifecycle import lifecycle_assessment
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+def _adaptive_policy_data(row: DeviceTrustPolicy) -> dict[str, object]:
+    return {"id": str(row.id), "name": row.name, "min_device_trust_score": row.min_device_trust_score, "low_trust_action": row.low_trust_action, "high_login_risk_threshold": float(row.high_login_risk_threshold), "high_risk_action": row.high_risk_action, "inactive_after_days": row.inactive_after_days, "suspicious_drop_points": row.suspicious_drop_points, "is_active": row.is_active, "updated_at": row.updated_at}
+
+
+def _device_security_metrics(db: Session, policy: DeviceTrustPolicy | None = None) -> dict[str, int]:
+    now = datetime.now(timezone.utc)
+    policy = policy or db.scalar(select(DeviceTrustPolicy).where(DeviceTrustPolicy.is_active.is_(True)).limit(1))
+    inactive_days = policy.inactive_after_days if policy else 30
+    drop_points = policy.suspicious_drop_points if policy else 20
+    min_score = policy.min_device_trust_score if policy else 40
+    devices = db.scalars(select(Device)).all()
+    ranked_scores = select(
+        DeviceTrustScore.device_id.label("device_id"),
+        DeviceTrustScore.score.label("score"),
+        func.row_number().over(
+            partition_by=DeviceTrustScore.device_id,
+            order_by=DeviceTrustScore.calculated_at.desc(),
+        ).label("position"),
+    ).subquery()
+    trust_rows = db.execute(
+        select(ranked_scores.c.device_id, ranked_scores.c.score)
+        .where(ranked_scores.c.position <= 2)
+        .order_by(ranked_scores.c.device_id, ranked_scores.c.position)
+    ).all()
+    history: dict[UUID, list[int]] = {}
+    for device_id, score_value in trust_rows:
+        values = history.setdefault(device_id, [])
+        if len(values) < 2:
+            values.append(score_value)
+    suspicious = inactive = trusted = 0
+    for device in devices:
+        scores = history.get(device.id, [])
+        score = scores[0] if scores else 50
+        lifecycle = lifecycle_assessment(
+            last_seen_at=device.last_seen_at,
+            trust_score=score,
+            latest_score=scores[0] if scores else None,
+            previous_score=scores[1] if len(scores) > 1 else None,
+            inactive_after_days=inactive_days,
+            suspicious_drop_points=drop_points,
+            min_trust_score=min_score,
+            now=now,
+        )
+        suspicious += int(lifecycle["suspicious"])
+        inactive += int(lifecycle["inactive"])
+        trusted += int(device.is_trusted)
+    return {"total_devices": len(devices), "trusted_devices": trusted, "suspicious_devices": suspicious, "inactive_devices": inactive}
 
 
 def _audit(db: Session, actor: AuthenticatedUser, action: str, entity_type: str, entity_id: str, request: Request, details: dict | None = None) -> None:
@@ -80,9 +133,16 @@ def dashboard(_: AuthenticatedUser = Depends(require_admin), db: Session = Depen
         "blocked_logins": blocked,
         "step_up_events": step_up,
         "risk_distribution": risk_counts,
+        "device_security": _device_security_metrics(db),
         "recent_logins": [{"id": str(attempt.id), "username": attempt.username_input, "ip_address": str(attempt.ip_address), "status": attempt.status, "created_at": attempt.created_at, "risk_level": assessment.risk_level if assessment else None, "decision": assessment.decision if assessment else None} for attempt, assessment in recent],
         "recent_alerts": [_alert_summary(db, alert) for alert in alerts],
     }
+
+
+@router.get("/security-dashboard", summary="Get aggregated device trust and lifecycle metrics")
+def security_dashboard(_: AuthenticatedUser = Depends(require_admin), db: Session = Depends(get_db)) -> dict[str, object]:
+    policy = db.scalar(select(DeviceTrustPolicy).where(DeviceTrustPolicy.is_active.is_(True)).limit(1))
+    return {"generated_at": datetime.now(timezone.utc), "devices": _device_security_metrics(db, policy)}
 
 
 @router.get("/users", summary="Search and list users")
@@ -142,6 +202,41 @@ def update_risk_policy(policy_id: UUID, payload: RiskPolicyUpdate, request: Requ
     _audit(db, actor, "risk_policy_updated", "risk_policy", str(policy.id), request, jsonable_encoder(changes))
     db.commit()
     return {"success": True, "policy_id": str(policy.id), "updated_fields": sorted(changes)}
+
+
+@router.get("/device-trust-policies", summary="List adaptive device trust policies")
+def list_device_trust_policies(_: AuthenticatedUser = Depends(require_admin), db: Session = Depends(get_db)) -> list[dict[str, object]]:
+    rows = db.scalars(select(DeviceTrustPolicy).order_by(DeviceTrustPolicy.created_at.desc())).all()
+    return [_adaptive_policy_data(row) for row in rows]
+
+
+@router.patch("/device-trust-policies/{policy_id}", summary="Update adaptive device trust policy")
+def update_device_trust_policy(policy_id: UUID, payload: DeviceTrustPolicyUpdate, request: Request, actor: AuthenticatedUser = Depends(require_admin), db: Session = Depends(get_db)) -> dict[str, object]:
+    policy = db.get(DeviceTrustPolicy, policy_id)
+    if policy is None:
+        raise HTTPException(status_code=404, detail="Device trust policy was not found")
+    changes = payload.model_dump(exclude_unset=True)
+    if policy.is_active and changes.get("is_active") is False:
+        active_count = db.scalar(select(func.count()).select_from(DeviceTrustPolicy).where(DeviceTrustPolicy.is_active.is_(True))) or 0
+        if active_count <= 1:
+            raise HTTPException(status_code=409, detail="At least one adaptive device trust policy must remain active")
+    if changes.get("is_active") is True:
+        db.query(DeviceTrustPolicy).filter(DeviceTrustPolicy.id != policy.id, DeviceTrustPolicy.is_active.is_(True)).update({"is_active": False}, synchronize_session=False)
+    for field, value in changes.items():
+        setattr(policy, field, value)
+    policy.updated_by = actor.user.id
+    policy.updated_at = datetime.now(timezone.utc)
+    snapshot = jsonable_encoder(_adaptive_policy_data(policy))
+    db.add(SecurityPolicyHistory(id=uuid4(), policy_id=policy.id, actor_id=actor.user.id, snapshot=snapshot))
+    _audit(db, actor, "device_trust_policy_updated", "device_trust_policy", str(policy.id), request, {"changed_fields": sorted(changes)})
+    db.commit()
+    return {"success": True, "policy": _adaptive_policy_data(policy)}
+
+
+@router.get("/device-trust-policies/history", summary="Read adaptive policy history")
+def device_trust_policy_history(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), _: AuthenticatedUser = Depends(require_admin), db: Session = Depends(get_db)) -> dict[str, object]:
+    rows = db.scalars(select(SecurityPolicyHistory).order_by(SecurityPolicyHistory.created_at.desc()).offset(offset).limit(limit)).all()
+    return {"items": [{"id": str(row.id), "policy_id": str(row.policy_id), "actor_id": str(row.actor_id) if row.actor_id else None, "snapshot": row.snapshot, "created_at": row.created_at} for row in rows], "limit": limit, "offset": offset}
 
 
 @router.get("/audit-logs", summary="Browse security audit events")

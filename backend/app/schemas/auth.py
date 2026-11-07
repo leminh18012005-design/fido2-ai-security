@@ -70,7 +70,6 @@ class LoginOptionsRequest(BaseModel):
 class LoginVerifyRequest(BaseModel):
     user_id: UUID | None = None
     username: str | None = Field(default=None, min_length=1, max_length=255)
-    demo_risk_scenario: Literal["LOW", "MEDIUM", "HIGH"] | None = None
     credential: WebAuthnCredential
 
     @model_validator(mode="after")
@@ -86,14 +85,14 @@ class LoginVerifyResponse(BaseModel):
     risk_score: float
     risk_level: Literal["LOW", "MEDIUM", "HIGH"]
     action: Literal["ALLOW", "STEP_UP", "BLOCK"]
-    engine: Literal["MOCK AI", "GEMINI AI"] = "MOCK AI"
+    engine: Literal["GEMINI AI"] = "GEMINI AI"
     explanation: str | None = None
     session_id: UUID | None = None
     access_token: str | None = None
     step_up_required: bool = False
     manual_review_pending: bool = False
     step_up_challenge_id: UUID | None = None
-    demo_otp: str | None = None
+    step_up_options: dict[str, Any] | None = None
     message: str
     role: Literal["user", "admin"] | None = None
     requires_password_setup: bool = False
@@ -106,6 +105,11 @@ class LogoutRequest(BaseModel):
 class StepUpVerifyRequest(BaseModel):
     step_up_challenge_id: UUID
     code: str = Field(min_length=6, max_length=12)
+
+
+class StepUpPasskeyVerifyRequest(BaseModel):
+    step_up_challenge_id: UUID
+    credential: WebAuthnCredential
 
 
 class RecoveryRequest(BaseModel):

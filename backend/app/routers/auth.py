@@ -31,6 +31,8 @@ from app.models.entities import (
     AuditLog,
     Credential,
     Device,
+    DeviceSecurityEvent,
+    DeviceTrustPolicy,
     LoginAttempt,
     RecoveryCode,
     RiskAssessment,
@@ -53,10 +55,13 @@ from app.schemas.auth import (
     RecoveryRequest,
     SessionResponse,
     StepUpVerifyRequest,
+    StepUpPasskeyVerifyRequest,
 )
 from app.security import AuthenticatedUser, clear_auth_cookie, create_session_token, get_current_auth, hash_secret, set_auth_cookie
 from app.services.risk_engine import RiskEngineUnavailable, get_risk_engine
 from app.services.account_schema import requires_password_setup
+from app.services.device_trust import calculate_device_trust, record_device_trust
+from app.services.adaptive_policy import decide_adaptive_response
 from app.utils.request import client_ip
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -511,9 +516,6 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
         raise HTTPException(status_code=401, detail="CREDENTIAL_REVOKED_OR_UNKNOWN")
 
     settings = get_settings()
-    if payload.demo_risk_scenario is not None and not settings.mock_ai_enabled:
-        raise HTTPException(status_code=400, detail="Demo risk override is disabled")
-
     response_data = credential_data.get("response", {})
     user_handle = response_data.get("userHandle") if isinstance(response_data, dict) else None
     if user_handle:
@@ -549,9 +551,6 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
     user.last_login_at = now
     user.failed_attempts = 0
     ip_address = client_ip(request)
-    demo_ip = {"LOW": "127.0.0.1", "MEDIUM": "192.168.1.20", "HIGH": "203.0.113.77"}.get(
-        payload.demo_risk_scenario
-    )
     device = _get_or_create_device(db, user, request, now, count_login=True)
     attempt = LoginAttempt(
         id=uuid4(),
@@ -561,9 +560,9 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
         status="pending",
         credential_id=credential.id,
         device_id=device.id,
-        ip_address=demo_ip or ip_address,
+        ip_address=ip_address,
         user_agent=request.headers.get("user-agent", "unknown"),
-        is_simulated=payload.demo_risk_scenario is not None,
+        is_simulated=False,
     )
     db.add(attempt)
     db.flush()
@@ -576,7 +575,6 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
         "user_agent": attempt.user_agent,
         "location": None,
         "login_time": now.isoformat(),
-        "demo_scenario": payload.demo_risk_scenario,
     }
     failed_attempts_10m = db.scalar(
         select(func.count())
@@ -603,10 +601,38 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
         context["allow_threshold"] = float(active_policy.allow_threshold)
         context["deny_threshold"] = float(active_policy.deny_threshold)
     try:
-        result = get_risk_engine(settings.mock_ai_enabled).evaluate(context)
+        result = get_risk_engine().evaluate(context)
     except RiskEngineUnavailable as exc:
         db.rollback()
         raise HTTPException(status_code=503, detail=exc.error_code) from exc
+    trust_policy = db.scalar(select(DeviceTrustPolicy).where(DeviceTrustPolicy.is_active.is_(True)).limit(1))
+    trust_snapshot = calculate_device_trust(db, device, now)
+    adaptive = decide_adaptive_response(
+        trust_score=int(trust_snapshot["score"]),
+        login_risk_score=result.score,
+        current_action=result.action,
+        min_device_trust_score=trust_policy.min_device_trust_score if trust_policy else 40,
+        low_trust_action=trust_policy.low_trust_action if trust_policy else "step_up",
+        high_login_risk_threshold=float(trust_policy.high_login_risk_threshold) if trust_policy else 0.7,
+        high_risk_action=trust_policy.high_risk_action if trust_policy else "block",
+    )
+    if adaptive.action != result.action:
+        from dataclasses import replace
+        result = replace(result, action=adaptive.action, level="HIGH" if adaptive.action == "BLOCK" else "MEDIUM")
+    context["device_trust_score"] = trust_snapshot["score"]
+    context["device_trust_confidence"] = trust_snapshot["confidence"]
+    context["adaptive_policy_triggers"] = list(adaptive.triggers)
+    context["adaptive_policy_id"] = str(trust_policy.id) if trust_policy else None
+    if adaptive.triggers:
+        revoked_sessions = 0
+        if adaptive.revoke_device_sessions:
+            revoked_sessions = db.query(UserSession).filter(
+                UserSession.user_id == user.id,
+                UserSession.device_id == device.id,
+                UserSession.revoked_at.is_(None),
+            ).update({"revoked_at": now, "revoked_reason": "adaptive_security_policy"}, synchronize_session=False)
+        db.add(DeviceSecurityEvent(id=uuid4(), user_id=user.id, device_id=device.id, event_type="policy_triggered", details={"triggers": list(adaptive.triggers), "action": adaptive.action, "device_trust_score": trust_snapshot["score"], "login_risk_score": result.score, "policy_id": str(trust_policy.id) if trust_policy else None, "sessions_revoked": revoked_sessions}))
+        db.add(AuditLog(actor_id=user.id, action="adaptive_policy_triggered", entity_type="device", entity_id=str(device.id), ip_address=client_ip(request), details={"triggers": list(adaptive.triggers), "action": adaptive.action, "device_trust_score": trust_snapshot["score"], "login_risk_score": result.score, "sessions_revoked": revoked_sessions}))
     active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
     active_policy_id = active_policy.id if active_policy else None
     db.add(
@@ -619,9 +645,10 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
             risk_level=result.level.lower(),
             decision={"ALLOW": "allow", "STEP_UP": "step_up", "BLOCK": "deny"}[result.action],
             features=context,
-            explanation={"summary": result.explanation, "engine": result.engine},
+            explanation={"summary": result.explanation, "engine": result.engine, "adaptive_policy_triggers": list(adaptive.triggers), "adaptive_action": adaptive.action},
         )
     )
+    record_device_trust(db, device, now)
     attempt.status = {"ALLOW": "success", "STEP_UP": "step_up_required", "BLOCK": "blocked"}[result.action]
     attempt.completed_at = now
     _audit(db, user.id, "passkey_login_risk_evaluated", "login_attempt", str(attempt.id), request)
@@ -639,19 +666,28 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
         )
 
     if result.action == "STEP_UP":
-        challenge_row = None
-        otp = None
-        if result.engine == "MOCK AI":
-            otp = f"{secrets.randbelow(1_000_000):06d}"
-            challenge_row = StepUpChallenge(
-                id=uuid4(),
-                login_attempt_id=attempt.id,
-                user_id=user.id,
-                method="email_otp",
-                code_hash=hash_secret(otp),
-                expires_at=now + timedelta(seconds=get_settings().step_up_otp_ttl_seconds),
-            )
-            db.add(challenge_row)
+        credential_rows = db.scalars(select(Credential).where(Credential.user_id == user.id, Credential.status == "active")).all()
+        options = generate_authentication_options(
+            rp_id=get_settings().rp_id,
+            challenge=secrets.token_bytes(32),
+            timeout=60000,
+            allow_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(row.credential_id)) for row in credential_rows],
+            user_verification=UserVerificationRequirement.REQUIRED,
+        )
+        options_data = json.loads(options_to_json(options))
+        challenge_row = StepUpChallenge(
+            id=uuid4(),
+            login_attempt_id=attempt.id,
+            user_id=user.id,
+            method="passkey",
+            code_hash=hash_secret(options_data["challenge"]),
+            expires_at=now + CHALLENGE_TTL,
+        )
+        step_challenge = WebauthnChallenge(
+            id=uuid4(), user_id=user.id, challenge=options_data["challenge"], type="authentication",
+            ip_address=client_ip(request), expires_at=now + CHALLENGE_TTL,
+        )
+        db.add_all([challenge_row, step_challenge])
         assessment = db.scalar(select(RiskAssessment).where(RiskAssessment.login_attempt_id == attempt.id))
         db.add(
             SecurityAlert(
@@ -660,22 +696,18 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
                 risk_assessment_id=assessment.id if assessment else None,
                 type="high_risk_login",
                 severity="warning",
-                message=f"Additional verification required: {result.explanation}",
+            message=f"Additional Passkey verification required ({', '.join(adaptive.triggers) or 'risk policy'}): {result.explanation}",
             )
         )
         db.commit()
         return LoginVerifyResponse(
             success=False, authentication="verified", risk_score=result.score,
             risk_level="MEDIUM", action="STEP_UP", engine=result.engine, step_up_required=True,
-            manual_review_pending=result.engine == "GEMINI AI",
+            manual_review_pending=False,
             explanation=result.explanation,
             step_up_challenge_id=challenge_row.id if challenge_row else None,
-            demo_otp=otp,
-            message=(
-                "Login is paused until an administrator reviews this device."
-                if result.engine == "GEMINI AI"
-                else "FIDO2 verified; complete the additional OTP check."
-            ),
+            step_up_options=options_data,
+            message="Complete the second Passkey verification to create a session.",
             role=user.role,
             requires_password_setup=requires_password_setup(db, user.id),
         )
@@ -688,7 +720,7 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
             risk_assessment_id=assessment.id if assessment else None,
             type="high_risk_login",
             severity="critical",
-            message=f"High-risk passkey login blocked: {result.explanation}",
+            message=f"Passkey login blocked by adaptive security policy ({', '.join(adaptive.triggers) or 'risk threshold'}): {result.explanation}",
         )
     )
     _audit(db, user.id, "high_risk_login_blocked", "login_attempt", str(attempt.id), request)
@@ -701,7 +733,92 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
     )
 
 
-@router.post("/step-up/verify", response_model=SessionResponse, summary="Verify OTP and create the session")
+@router.post("/step-up/passkey/verify", response_model=SessionResponse, summary="Verify the second Passkey assertion and create a session")
+def verify_passkey_step_up(
+    payload: StepUpPasskeyVerifyRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> SessionResponse:
+    step_up = db.scalar(select(StepUpChallenge).where(StepUpChallenge.id == payload.step_up_challenge_id).with_for_update())
+    now = datetime.now(timezone.utc)
+    if step_up is None or step_up.method != "passkey" or step_up.status != "pending":
+        raise HTTPException(status_code=400, detail="STEP_UP_REQUIRED")
+    if step_up.expires_at <= now:
+        step_up.status = "expired"
+        db.commit()
+        raise HTTPException(status_code=400, detail="STEP_UP_EXPIRED")
+    attempt = db.get(LoginAttempt, step_up.login_attempt_id)
+    user = db.get(User, step_up.user_id)
+    if attempt is None or user is None or user.status != "active":
+        raise HTTPException(status_code=403, detail="Account is unavailable")
+
+    credential_data = payload.credential.model_dump(by_alias=True)
+    if payload.credential.id != payload.credential.rawId:
+        raise HTTPException(status_code=400, detail="INVALID_CREDENTIAL")
+    challenge_text, challenge_bytes = _challenge_value(credential_data)
+    webauthn_challenge = db.scalar(select(WebauthnChallenge).where(WebauthnChallenge.challenge == challenge_text).with_for_update())
+    if webauthn_challenge is None or webauthn_challenge.user_id != user.id or webauthn_challenge.type != "authentication":
+        raise HTTPException(status_code=400, detail="INVALID_CHALLENGE")
+    if not secrets.compare_digest(step_up.code_hash, hash_secret(challenge_text)):
+        raise HTTPException(status_code=400, detail="INVALID_CHALLENGE")
+    if webauthn_challenge.used_at is not None or webauthn_challenge.expires_at <= now:
+        raise HTTPException(status_code=400, detail="CHALLENGE_EXPIRED_OR_USED")
+
+    try:
+        credential_id = bytes_to_base64url(base64url_to_bytes(payload.credential.rawId))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="INVALID_CREDENTIAL") from exc
+    credential = db.scalar(select(Credential).where(Credential.user_id == user.id, Credential.credential_id == credential_id, Credential.status == "active").with_for_update())
+    if credential is None:
+        webauthn_challenge.used_at = now
+        step_up.status = "failed"
+        db.commit()
+        raise HTTPException(status_code=401, detail="CREDENTIAL_REVOKED_OR_UNKNOWN")
+
+    response_data = credential_data.get("response", {})
+    user_handle = response_data.get("userHandle") if isinstance(response_data, dict) else None
+    if user_handle:
+        try:
+            if base64url_to_bytes(user_handle) != user.webauthn_user_id:
+                raise ValueError("User handle does not match")
+        except Exception as exc:
+            webauthn_challenge.used_at = now
+            step_up.status = "failed"
+            db.commit()
+            raise HTTPException(status_code=401, detail="INVALID_CREDENTIAL") from exc
+
+    webauthn_challenge.used_at = now
+    try:
+        verified = verify_authentication_response(
+            credential=credential_data,
+            expected_challenge=challenge_bytes,
+            expected_origin=get_settings().origin,
+            expected_rp_id=get_settings().rp_id,
+            credential_public_key=credential.public_key,
+            credential_current_sign_count=credential.sign_count,
+            require_user_verification=True,
+        )
+    except Exception as exc:
+        step_up.status = "failed"
+        _record_failed_passkey_attempt(db, user, request, now, "invalid_step_up_signature")
+        db.commit()
+        raise HTTPException(status_code=401, detail="INVALID_SIGNATURE") from exc
+
+    credential.sign_count = verified.new_sign_count
+    credential.last_used_at = now
+    step_up.status = "verified"
+    step_up.verified_at = now
+    attempt.status = "success"
+    attempt.completed_at = now
+    session, token = _new_session(db, user, attempt, credential, "MEDIUM", request, True)
+    _audit(db, user.id, "passkey_step_up_verified", "login_attempt", str(attempt.id), request)
+    db.commit()
+    set_auth_cookie(response, token, session.expires_at)
+    return SessionResponse(success=True, session_id=session.id, access_token=token, step_up_completed=True, role=user.role, requires_password_setup=requires_password_setup(db, user.id))
+
+
+@router.post("/step-up/verify", response_model=SessionResponse, summary="Verify a legacy email OTP challenge and create the session")
 def verify_step_up(
     payload: StepUpVerifyRequest,
     request: Request,
@@ -714,6 +831,8 @@ def verify_step_up(
     now = datetime.now(timezone.utc)
     if challenge is None or challenge.status != "pending":
         raise HTTPException(status_code=400, detail="STEP_UP_REQUIRED")
+    if challenge.method != "email_otp":
+        raise HTTPException(status_code=400, detail="STEP_UP_METHOD_MISMATCH")
     if challenge.expires_at <= now:
         challenge.status = "expired"
         db.commit()

@@ -37,4 +37,4 @@ class SimulationResponse(BaseModel):
     risk_level: Literal["LOW", "MEDIUM", "HIGH"]
     action: Literal["ALLOW", "STEP_UP", "BLOCK"]
     explanation: str
-    engine: Literal["MOCK AI", "GEMINI AI"] = "MOCK AI"
+    engine: Literal["GEMINI AI"] = "GEMINI AI"

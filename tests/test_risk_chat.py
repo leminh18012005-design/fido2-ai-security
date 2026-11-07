@@ -5,14 +5,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
+from fastapi import HTTPException
+from starlette.requests import Request
 
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://user:password@localhost:5432/fidofinal_db")
 os.environ.setdefault("SESSION_SECRET", "local-validation-secret-not-for-use")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 from app.schemas.risk import RiskChatMessage, RiskChatRequest
-from app.main import app
+from app.security import get_current_auth
 from app.services.risk_chat import GeminiRiskChat
 
 
@@ -137,7 +138,7 @@ def test_gemini_chat_supports_general_security_questions_without_assessment(monk
     assert "username or email and password" in instruction
     assert "Overview shows the signed-in account's passkey, device, active-session" in instruction
     assert "cannot revoke their last active passkey" in instruction
-    assert "Risk simulation records a MOCK simulated attempt only" in instruction
+    assert "Risk simulation has been removed" in instruction
     assert "AI models lists/adds model metadata only" in instruction
     assert "does not itself retrain a model" in instruction
 
@@ -158,7 +159,7 @@ def test_risk_chat_request_validates_user_input(payload) -> None:
         RiskChatRequest(**payload)
 
 
-def test_risk_chat_reports_missing_gemini_configuration(monkeypatch) -> None:
+def test_risk_chat_requires_auth_and_reports_missing_gemini_configuration(monkeypatch) -> None:
     import app.routers.risk as risk_router
 
     monkeypatch.setattr(
@@ -166,12 +167,15 @@ def test_risk_chat_reports_missing_gemini_configuration(monkeypatch) -> None:
         "get_settings",
         lambda: SimpleNamespace(gemini_api_key=None, gemini_model="test-model"),
     )
-    response = TestClient(app).post(
-        "/risk/chat",
-        json={
-            "question": "Explain this score",
-        },
-    )
-
-    assert response.status_code == 503
-    assert response.json()["error_code"] == "GEMINI_API_KEY_MISSING"
+    import inspect
+    auth_dependency = inspect.signature(risk_router.risk_chat).parameters["auth"].default.dependency
+    assert auth_dependency is get_current_auth
+    with pytest.raises(HTTPException) as error:
+        risk_router.risk_chat(
+            RiskChatRequest(question="Explain this score"),
+            Request({"type": "http", "headers": [], "method": "POST", "path": "/risk/chat", "query_string": b"", "server": ("test", 80), "client": ("test", 80), "scheme": "http"}),
+            SimpleNamespace(user=SimpleNamespace(id="test-user")),
+            object(),
+        )
+    assert error.value.status_code == 503
+    assert error.value.detail == "GEMINI_API_KEY_MISSING"

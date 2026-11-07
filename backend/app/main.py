@@ -16,6 +16,7 @@ from app.routers.tester import router as tester_router
 from app.routers.user import router as user_router
 from app.routers.admin import router as admin_router
 from app.routers.account import router as account_router
+from app.routers.security_center import router as security_center_router
 
 settings = get_settings()
 app = FastAPI(
@@ -33,19 +34,24 @@ app.add_middleware(
     https_only=settings.auth_cookie_secure,
 )
 
+# ==========================================
+# SỬA LỖI CORS TẠI ĐÂY
+# ==========================================
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_methods=["*"],  # Cho phép tất cả các method (bao gồm OPTIONS)
+    allow_headers=["*"],  # Cho phép tất cả các header
 )
+
 app.include_router(risk_router)
 app.include_router(auth_router)
 app.include_router(account_router)
 app.include_router(tester_router)
 app.include_router(user_router)
 app.include_router(admin_router)
+app.include_router(security_center_router)
 
 
 @app.exception_handler(StarletteHTTPException)

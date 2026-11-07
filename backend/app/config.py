@@ -12,7 +12,6 @@ class Settings(BaseSettings):
     origin: str = "http://localhost:5173"
     session_secret: str
     admin_setup_token: str | None = None
-    mock_ai_enabled: bool = True
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
     step_up_otp_ttl_seconds: int = 300

@@ -16,7 +16,7 @@ FastAPI publishes schemas and interactive examples at `/docs` and `/redoc` while
 - `POST /auth/passkey/add/verify` — authenticated additional-passkey verification.
 - `POST /auth/passkey/login/options` — issue authentication options by `user_id` or username/email.
 - `POST /auth/passkey/login/verify` — verify FIDO2, record attempt, evaluate risk, and apply ALLOW/STEP_UP/BLOCK.
-- `POST /auth/step-up/verify` — verify OTP and create a session after successful step-up.
+- `POST /auth/step-up/passkey/verify` — verify a second Passkey assertion and create a session after STEP_UP.
 - `POST /auth/recovery` — consume a recovery code and return registration options; this does not create a session.
 - `POST /auth/passkey/logout` — revoke the current bearer-token session.
 - `GET /auth/me` — current authenticated user's profile.
@@ -36,11 +36,11 @@ Initial admin registration uses `/auth/passkey/register/options` with `username:
 
 - `POST /risk/evaluate` — evaluate and persist a pending login attempt with a linked `risk_assessment`.
 - `POST /risk/chat` — answer a user's FIDO2/security question using Gemini and up to 12 prior chat messages. Risk score, level, action and explanation can optionally be included as context; account identifiers, IP address and browser data are not sent. Configure `GEMINI_API_KEY` on the backend to enable AI replies.
-- `POST /tester/simulate` — record a LOW/MEDIUM/HIGH/CUSTOM mock scenario as `is_simulated=true`; it never creates a session.
+- `POST /tester/simulate` — retired; returns HTTP 410. Simulated assessment is not accepted in the production login flow.
 
-Login verification calls the same `RiskEngine` interface after FIDO2 verification. Only ALLOW creates a session immediately; in mock mode STEP_UP creates a hashed OTP challenge, while BLOCK creates an alert and no session. API action `BLOCK` maps to database enum `deny`.
+Login verification calls Gemini after FIDO2 verification. Gemini returns a score and explanation; the backend policy engine chooses the action. ALLOW creates a session, STEP_UP issues a second Passkey challenge, and BLOCK creates an alert without a session. API action `BLOCK` maps to database enum `deny`.
 
-With `MOCK_AI_ENABLED=false`, the backend uses Gemini after Passkey verification. It sends only a known-device flag, failed-attempt count for the last ten minutes, UTC login hour, and challenge duration. Gemini supplies a score and warning; backend policy thresholds determine the outcome. LOW allows login, HIGH blocks and alerts, and MEDIUM pauses login for admin review without creating a session or exposing a demo OTP. Admins can approve the flagged device for a future retry using `POST /admin/security-alerts/{alert_id}/approve-device`. Gemini unavailability fails closed with `503 RISK_EVALUATION_UNAVAILABLE`.
+Gemini receives minimized authentication signals (known-device flag, recent failed-attempt count, UTC login hour, and challenge duration). The backend adaptive policy also checks Device Trust Score and applies configured actions. Gemini unavailability fails closed with `503`; there is no mock fallback.
 
 ## User security
 
@@ -59,17 +59,28 @@ All routes in this section require a valid bearer token and are scoped to the si
 - `GET /security/login-history` — recent login attempts and risk results.
 - `GET /security/alerts` — current user's alerts.
 - `PATCH /security/alerts/{alert_id}/read` — mark an alert as read.
+- `GET /security/overview` — owned devices, trust scores and lifecycle state.
+- `GET /security/devices/{device_id}` — owned Device DNA, credential/session links and activity.
+- `PATCH /security/devices/{device_id}` — rename an owned device.
+- `GET /security/devices/{device_id}/trust-score` — explainable score and evidence factors.
+- `GET /security/devices/{device_id}/trust-history` — saved score snapshots.
+- `GET /security/behavioral-analysis` and `GET /security/recommendations` — account-scoped analysis and lifecycle recommendations.
+- `GET /security/trust-graph` — account-scoped device nodes.
+- `POST /security/lockdown` — revoke owned-device or account sessions and active Passkeys.
 
 ## Admin
 
 Every route checks `role == admin` in the backend.
 
 - `GET /admin/dashboard` — live user, passkey, session, risk and alert metrics.
+- `GET /admin/security-dashboard` — aggregated trusted, suspicious and inactive device metrics.
 - `POST /admin/security-alerts/{alert_id}/approve-device` — approve a pending Gemini MEDIUM-risk device; the user must retry Passkey login.
 - `GET /admin/users` — search/paginate users.
 - `PATCH /admin/users/{user_id}/status` — change status and revoke sessions when locked/disabled.
 - `GET /admin/risk-policies` — list policies.
 - `PATCH /admin/risk-policies/{policy_id}` — update policy fields without changing schema.
+- `GET /admin/device-trust-policies` and `PATCH /admin/device-trust-policies/{policy_id}` — manage adaptive trust and risk thresholds/actions.
+- `GET /admin/device-trust-policies/history` — immutable policy change snapshots.
 - `GET /admin/audit-logs` — paged audit events.
 - `GET /admin/risk-assessments` — recent assessments for review.
 - `POST /admin/risk-feedback` — save legitimate/fraud feedback.
@@ -78,6 +89,6 @@ Every route checks `role == admin` in the backend.
 
 ## Token and error behavior
 
-Session bearer tokens are returned once after ALLOW or a valid step-up; the database stores only their HMAC-SHA-256 hashes in `sessions.refresh_token_hash`. OTP and recovery-code values are also stored as keyed hashes. A logout request must carry the current token and matching `session_id`.
+Session bearer tokens are returned once after ALLOW or a valid second Passkey assertion; the database stores only their HMAC-SHA-256 hashes in `sessions.refresh_token_hash`. Recovery-code values are stored as keyed hashes. A logout request must carry the current token and matching `session_id`.
 
-Errors use `{success, message, error_code, details}`. Mock mode is labeled `MOCK AI`; Gemini mode is labeled `GEMINI AI`.
+Errors use `{success, message, error_code, details}`. AI analysis uses `GEMINI AI` and does not decide access by itself.

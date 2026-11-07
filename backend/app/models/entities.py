@@ -85,6 +85,57 @@ class Device(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
 
 
+class DeviceTrustScore(Base):
+    __tablename__ = "device_trust_scores"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    device_id: Mapped[UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, index=True)
+    score: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    level: Mapped[str] = mapped_column(String(24), nullable=False)
+    confidence: Mapped[Decimal] = mapped_column(Numeric(4, 3), nullable=False)
+    factors: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    calculated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
+
+
+class DeviceSecurityEvent(Base):
+    __tablename__ = "device_security_events"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    device_id: Mapped[UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
+
+
+class DeviceTrustPolicy(Base):
+    __tablename__ = "device_trust_policies"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    min_device_trust_score: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="40")
+    low_trust_action: Mapped[str] = mapped_column(String(24), nullable=False, server_default="step_up")
+    high_login_risk_threshold: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False, server_default="0.7000")
+    high_risk_action: Mapped[str] = mapped_column(String(24), nullable=False, server_default="block")
+    inactive_after_days: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="30")
+    suspicious_drop_points: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="20")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    updated_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
+
+
+class SecurityPolicyHistory(Base):
+    __tablename__ = "security_policy_history"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    policy_id: Mapped[UUID] = mapped_column(ForeignKey("device_trust_policies.id", ondelete="CASCADE"), nullable=False, index=True)
+    actor_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
+
+
 class Credential(Base):
     __tablename__ = "credentials"
 

@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class UserStatusUpdate(BaseModel):
@@ -24,6 +24,33 @@ class RiskPolicyUpdate(BaseModel):
     def check_threshold_order(self) -> "RiskPolicyUpdate":
         if self.allow_threshold is not None and self.deny_threshold is not None and self.allow_threshold >= self.deny_threshold:
             raise ValueError("allow_threshold must be lower than deny_threshold")
+        return self
+
+
+class DeviceTrustPolicyUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str | None = Field(default=None, min_length=3, max_length=100)
+    min_device_trust_score: int | None = Field(default=None, ge=0, le=100)
+    low_trust_action: Literal["step_up", "revoke_sessions"] | None = None
+    high_login_risk_threshold: float | None = Field(default=None, ge=0, le=1)
+    high_risk_action: Literal["block", "step_up", "revoke_sessions"] | None = None
+    inactive_after_days: int | None = Field(default=None, ge=1, le=3650)
+    suspicious_drop_points: int | None = Field(default=None, ge=1, le=100)
+    is_active: bool | None = None
+
+
+class LockdownRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    scope: Literal["device", "account"]
+    device_id: UUID | None = None
+    reason: str = Field(min_length=5, max_length=300)
+
+    @model_validator(mode="after")
+    def validate_scope(self) -> "LockdownRequest":
+        if self.scope == "device" and self.device_id is None:
+            raise ValueError("device_id is required for device lockdown")
+        if self.scope == "account" and self.device_id is not None:
+            raise ValueError("device_id must be omitted for account lockdown")
         return self
 
 

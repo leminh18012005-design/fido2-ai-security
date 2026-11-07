@@ -50,7 +50,7 @@ def account_features(db: Session = Depends(get_db)) -> dict[str, object]:
         "password": True,
         "google": settings.google_is_configured,
         "account_schema_ready": account_schema_ready(db),
-        "risk_engine": "MOCK AI" if settings.mock_ai_enabled else "GEMINI AI",
+        "risk_engine": "GEMINI AI",
         "gemini_configured": bool(
             settings.gemini_api_key and settings.gemini_api_key.get_secret_value().strip()
         ),

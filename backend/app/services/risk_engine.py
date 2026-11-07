@@ -16,7 +16,7 @@ class RiskResult:
     level: str
     action: str
     explanation: str
-    engine: str = "MOCK AI"
+    engine: str = "GEMINI AI"
 
 
 class RiskEngineUnavailable(RuntimeError):
@@ -30,34 +30,6 @@ class RiskEngineUnavailable(RuntimeError):
 class RiskEngine(Protocol):
     def evaluate(self, context: dict[str, object]) -> RiskResult:
         """Assess a login context without creating a session."""
-
-
-class MockRiskEngine:
-    """Fixed demo scenarios; this is not a trained AI model."""
-
-    def evaluate(self, context: dict[str, object]) -> RiskResult:
-        ip_address = str(context.get("ip_address", ""))
-
-        if ip_address == "127.0.0.1":
-            return RiskResult(
-                score=0.12,
-                level="LOW",
-                action="ALLOW",
-                explanation="Localhost matches the predefined low risk demo scenario.",
-            )
-        if ip_address == "192.168.1.20":
-            return RiskResult(
-                score=0.61,
-                level="MEDIUM",
-                action="STEP_UP",
-                explanation="This address matches the predefined additional verification demo scenario.",
-            )
-        return RiskResult(
-            score=0.94,
-            level="HIGH",
-            action="BLOCK",
-            explanation="Unrecognized custom context uses the predefined high risk demo scenario.",
-        )
 
 
 class RealRiskEngine:
@@ -181,16 +153,14 @@ def _threshold(value: object, default: float) -> float:
     return float(value)
 
 
-def get_risk_engine(mock_enabled: bool) -> RiskEngine:
-    if mock_enabled:
-        return MockRiskEngine()
+def get_risk_engine() -> RiskEngine:
     from app.config import get_settings
 
     settings = get_settings()
     if settings.gemini_api_key is None or not settings.gemini_api_key.get_secret_value().strip():
-        logger.error("GEMINI_API_KEY is required when MOCK_AI_ENABLED=false.")
+        logger.error("GEMINI_API_KEY is required for risk evaluation.")
         raise RiskEngineUnavailable(
-            "GEMINI_API_KEY is required when MOCK_AI_ENABLED=false.",
+            "GEMINI_API_KEY is required for risk evaluation.",
             error_code="GEMINI_API_KEY_MISSING",
         )
     return RealRiskEngine(settings.gemini_api_key.get_secret_value(), settings.gemini_model)

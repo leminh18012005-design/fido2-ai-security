@@ -24,7 +24,7 @@ class RiskEvaluationResponse(BaseModel):
     risk_level: Literal["LOW", "MEDIUM", "HIGH"]
     action: Literal["ALLOW", "STEP_UP", "BLOCK"]
     explanation: str
-    engine: Literal["MOCK AI", "GEMINI AI"] = "MOCK AI"
+    engine: Literal["GEMINI AI"] = "GEMINI AI"
 
 
 class RiskChatMessage(BaseModel):
@@ -43,7 +43,7 @@ class RiskChatRequest(BaseModel):
     risk_level: Literal["LOW", "MEDIUM", "HIGH"] | None = None
     action: Literal["ALLOW", "STEP_UP", "BLOCK"] | None = None
     explanation: str | None = Field(default=None, min_length=1, max_length=500)
-    engine: Literal["MOCK AI", "GEMINI AI"] | None = None
+    engine: Literal["GEMINI AI"] | None = None
 
     @model_validator(mode="after")
     def validate_assessment_context(self) -> "RiskChatRequest":
