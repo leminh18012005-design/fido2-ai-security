@@ -640,8 +640,8 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
     finally { setBusy(false) }
   }
 
-  const title: Record<string, string> = { '/dashboard': t('pages.accountDetails'), '/profile': t('pages.profile'), '/passkeys': t('nav.passkeys'), '/devices': t('nav.devices'), '/sessions': t('nav.sessions'), '/security': `${t('pages.loginHistory')} & ${t('pages.alerts')}`, '/security-center': 'Security Center', '/alerts': `${t('pages.loginHistory')} & ${t('pages.alerts')}` }
-  const navItems = [['/dashboard', t('nav.dashboard')], ['/security-center', 'Security Center'], ['/profile', t('nav.profile')], ['/passkeys', t('nav.passkeys')], ['/devices', t('nav.devices')], ['/sessions', t('nav.sessions')], ['/security', t('nav.security')]] as const
+  const title: Record<string, string> = { '/dashboard': t('pages.accountDetails'), '/profile': t('pages.profile'), '/passkeys': t('nav.passkeys'), '/devices': t('nav.devices'), '/sessions': t('nav.sessions'), '/security': `${t('pages.loginHistory')} & ${t('pages.alerts')}`, '/security-center': t('nav.securityCenter'), '/alerts': `${t('pages.loginHistory')} & ${t('pages.alerts')}` }
+  const navItems = [['/dashboard', t('nav.dashboard')], ['/security-center', t('nav.securityCenter')], ['/profile', t('nav.profile')], ['/passkeys', t('nav.passkeys')], ['/devices', t('nav.devices')], ['/sessions', t('nav.sessions')], ['/security', t('nav.security')]] as const
 
   return <div className="app-shell console-shell">
     <header className="topbar"><a className="brand" href="/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> GEMINI AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
@@ -878,7 +878,7 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
     void action(() => api.post('/admin/ai-models', { name, version, algorithm: 'external-service', artifact_path: 'metadata-only', feature_schema: {}, status: 'training' }), 'Model metadata saved.')
   }
 
-  const nav = [['/admin/dashboard', t('nav.dashboard')], ['/admin/users', t('nav.users')], ['/admin/risk-policies', t('nav.policies')], ['/admin/security-policies', 'Device Trust Policies'], ['/admin/audit-logs', t('nav.audit')], ['/admin/feedback', t('nav.feedback')], ['/admin/ai-models', t('nav.models')]] as const
+  const nav = [['/admin/dashboard', t('nav.dashboard')], ['/admin/users', t('nav.users')], ['/admin/risk-policies', t('nav.policies')], ['/admin/security-policies', t('nav.deviceTrustPolicies')], ['/admin/audit-logs', t('nav.audit')], ['/admin/feedback', t('nav.feedback')], ['/admin/ai-models', t('nav.models')]] as const
   const riskCounts = dashboard?.risk_distribution as Record<string, unknown> | undefined
   const userCounts = dashboard?.users as Record<string, unknown> | undefined
   const recent = dashboard?.recent_logins as Record<string, unknown>[] | undefined
