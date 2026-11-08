@@ -216,7 +216,7 @@ function Application() {
   useEffect(() => {
     const onPopState = () => {
       const nextPath = window.location.pathname
-      setAuthChecking(isProtectedPath(nextPath))
+      //setAuthChecking(isProtectedPath(nextPath))
       setPath(nextPath)
     }
     window.addEventListener('popstate', onPopState)
@@ -290,7 +290,7 @@ function Application() {
   function navigate(nextPath: string) {
     if (requiresPasswordSetup && nextPath !== '/profile' && nextPath !== '/login') nextPath = '/profile'
     window.history.pushState({}, '', nextPath)
-    setAuthChecking(isProtectedPath(nextPath))
+    //setAuthChecking(isProtectedPath(nextPath))
     setPath(nextPath)
   }
 
