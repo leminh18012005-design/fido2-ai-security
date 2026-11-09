@@ -17,7 +17,7 @@ const resources = {
 } as const
 
 const stored = localStorage.getItem('fidoguard_language')
-const initialLanguage = stored === 'vi' || stored === 'en' ? stored : 'vi'
-i18n.use(initReactI18next).init({ resources, lng: initialLanguage, fallbackLng: 'vi', interpolation: { escapeValue: false } })
+const initialLanguage = stored === 'vi' || stored === 'en' ? stored : 'en'
+i18n.use(initReactI18next).init({ resources, lng: initialLanguage, fallbackLng: 'en', interpolation: { escapeValue: false } })
 i18n.on('languageChanged', (lng) => localStorage.setItem('fidoguard_language', lng))
 export default i18n
