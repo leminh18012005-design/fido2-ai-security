@@ -41,6 +41,10 @@
 .dark .metric-grid>.metric-card{box-shadow:0 1px 2px rgba(0,0,0,.12)}
 .dark .metric-card .metric-label{color:#aab7c5}.dark .metric-card strong{color:#f1f5f9}
 .dark .metric-icon.blue{color:#83a9df}.dark .metric-icon.positive{color:#71c7a4}.dark .metric-icon.cyan{color:#71c2d0}.dark .metric-icon.violet{color:#ad9ade}.dark .metric-icon.indigo{color:#91a5e4}.dark .metric-icon.warning{color:#e3b86d}.dark .metric-icon.danger{color:#e58d95}
+.admin-metric-icon.blue{color:#3974bd;background:#eaf2ff;border-color:#c7daf8}.admin-metric-icon.positive{color:#21805f;background:#e8f6ef;border-color:#c2e8d3}.admin-metric-icon.cyan{color:#14818a;background:#e5f5f5;border-color:#bfe5e5}.admin-metric-icon.violet{color:#7653aa;background:#f1ebfa;border-color:#ddcef2}.admin-metric-icon.indigo{color:#5869b0;background:#eceffd;border-color:#cfd5f6}.admin-metric-icon.warning{color:#a46b0a;background:#fff5df;border-color:#f1dfb4}.admin-metric-icon.danger{color:#b8444e;background:#fcebed;border-color:#f3c9ce}.admin-metric-icon.neutral{color:#647b8b;background:#eef2f5;border-color:#d5dee5}
+.dark .admin-metric-icon.blue{color:#8bb7f0;background:#24364e;border-color:#385474}.dark .admin-metric-icon.positive{color:#79d3aa;background:#203b32;border-color:#315847}.dark .admin-metric-icon.cyan{color:#75d0d2;background:#1e3b40;border-color:#315b60}.dark .admin-metric-icon.violet{color:#b8a0e5;background:#342b47;border-color:#51416d}.dark .admin-metric-icon.indigo{color:#9ba9ed;background:#2b3150;border-color:#424c75}.dark .admin-metric-icon.warning{color:#e8c16f;background:#40361f;border-color:#66532a}.dark .admin-metric-icon.danger{color:#f0959c;background:#432a31;border-color:#69404a}.dark .admin-metric-icon.neutral{color:#a9bac6;background:#293640;border-color:#3e505c}
+.user-metric-icon.blue{color:#3974bd;background:#eaf2ff;border-color:#c7daf8}.user-metric-icon.positive{color:#21805f;background:#e8f6ef;border-color:#c2e8d3}.user-metric-icon.cyan{color:#14818a;background:#e5f5f5;border-color:#bfe5e5}.user-metric-icon.violet{color:#7653aa;background:#f1ebfa;border-color:#ddcef2}.user-metric-icon.indigo{color:#5869b0;background:#eceffd;border-color:#cfd5f6}.user-metric-icon.warning{color:#a46b0a;background:#fff5df;border-color:#f1dfb4}.user-metric-icon.danger{color:#b8444e;background:#fcebed;border-color:#f3c9ce}.user-metric-icon.neutral{color:#647b8b;background:#eef2f5;border-color:#d5dee5}
+.dark .user-metric-icon.blue{color:#8bb7f0;background:#24364e;border-color:#385474}.dark .user-metric-icon.positive{color:#79d3aa;background:#203b32;border-color:#315847}.dark .user-metric-icon.cyan{color:#75d0d2;background:#1e3b40;border-color:#315b60}.dark .user-metric-icon.violet{color:#b8a0e5;background:#342b47;border-color:#51416d}.dark .user-metric-icon.indigo{color:#9ba9ed;background:#2b3150;border-color:#424c75}.dark .user-metric-icon.warning{color:#e8c16f;background:#40361f;border-color:#66532a}.dark .user-metric-icon.danger{color:#f0959c;background:#432a31;border-color:#69404a}.dark .user-metric-icon.neutral{color:#a9bac6;background:#293640;border-color:#3e505c}
 .dark .metric-grid>.metric-card:not(.risk-metric-card):hover,.dark .risk-metric-card:hover,.dark .risk-metric-card:focus-visible,.dark .risk-metric-card.selected{box-shadow:0 5px 14px rgba(0,0,0,.18)}
 @media(max-width:850px){.metric-grid{gap:11px}}
 @media(max-width:600px){.metric-grid{gap:9px}.metric-grid>.metric-card{min-height:92px;padding:12px}.metric-card .metric-label{gap:7px;font-size:10px}.metric-card .metric-icon{width:24px;height:24px}.metric-card strong{font-size:21px}.risk-metric-card{gap:10px}}
@@ -276,6 +280,12 @@ button,.console-nav button,.table-scroll tr td,input,select,textarea{transition:
 button:active:not(:disabled){transform:scale(.985)}
 .console-nav button:hover:not(.active){transform:translateX(2px)}
 .console-nav button.active{box-shadow:inset 3px 0 var(--mint),0 0 16px rgba(34,211,238,.07)}
+.console-nav button{color:#64748b;font-weight:550;transition:color .16s ease,background-color .16s ease,border-color .16s ease}
+.console-nav button:hover:not(.active){color:#334155}
+.console-nav button.active{color:#145c49;font-weight:650}
+.dark .console-nav button{color:#aab7c5}
+.dark .console-nav button:hover:not(.active){color:#e2e8f0}
+.dark .console-nav button.active{color:#a7f3d0;font-weight:650}
 .table-scroll tr:hover td{transition:background-color .16s ease}
 input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid color-mix(in srgb,var(--mint) 76%,#38bdf8);outline-offset:2px;box-shadow:0 0 0 4px rgba(34,211,238,.12)}
 .primary-button:hover:not(:disabled),.secondary-button:hover:not(:disabled),.danger-button:hover:not(:disabled){box-shadow:0 5px 18px rgba(34,211,238,.12)}
