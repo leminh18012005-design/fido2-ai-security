@@ -63,6 +63,7 @@ from app.services.account_schema import requires_password_setup
 from app.services.device_trust import calculate_device_trust, record_device_trust
 from app.services.adaptive_policy import decide_adaptive_response
 from app.utils.request import client_ip
+from app.services.notifications import add_admin_system_notifications, add_notification
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 CHALLENGE_TTL = timedelta(minutes=5)
@@ -163,15 +164,19 @@ def _record_failed_passkey_attempt(db: Session, user: User, request: Request, no
         .limit(1)
     )
     if failed_attempts >= threshold and existing_alert is None:
-        db.add(
-            SecurityAlert(
-                id=uuid4(),
+        alert_id = uuid4()
+        alert = SecurityAlert(
+                id=alert_id,
                 user_id=user.id,
                 type="brute_force",
                 severity="critical",
                 message=f"Repeated failed Passkey authentication attempts detected ({failed_attempts} in 10 minutes).",
             )
-        )
+        db.add(alert)
+        add_notification(db, user, "Multiple failed login attempts", alert.message,
+            "REPEATED_FAILED_LOGIN", "critical", cooldown_key="REPEATED_FAILED_LOGIN")
+        add_admin_system_notifications(db, "Repeated failed login attempts", alert.message,
+            "REPEATED_FAILED_LOGIN", "critical", event_id=alert_id)
     db.commit()
 
 

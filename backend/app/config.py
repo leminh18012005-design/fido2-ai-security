@@ -25,6 +25,17 @@ class Settings(BaseSettings):
     auth_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     avatar_storage_dir: str = "uploads/avatars"
     avatar_max_size_bytes: int = 5_242_880
+    security_alert_email_enabled: bool = False
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_from_email: str | None = None
+    smtp_from_name: str = "FIDO2 AI Security"
+    smtp_use_tls: bool = True
+    security_alert_failed_login_threshold: int = 5
+    security_alert_failed_login_window_minutes: int = 10
+    security_alert_email_cooldown_minutes: int = 15
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
