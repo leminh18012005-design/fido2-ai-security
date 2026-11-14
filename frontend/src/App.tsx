@@ -466,7 +466,7 @@ function Application() {
     }
   }
 
-  async function submitPassword() {
+    async function submitPassword() {
     const registering = mode === 'register'
     setBusy(true)
     setMessage(registering ? 'Creating your account...' : 'Signing in...')
@@ -483,6 +483,32 @@ function Application() {
         showSuccess('Tạo tài khoản thành công. Vui lòng đăng nhập.')
         return
       }
+
+      // Xử lý kết quả từ AI (nếu có)
+      if (data.risk_score !== undefined && data.risk_level) {
+        sessionStorage.setItem('login_risk_data', JSON.stringify({
+          risk_score: data.risk_score,
+          risk_level: data.risk_level,
+          action: data.action,
+          explanation: data.explanation,
+          engine: data.engine ?? 'GEMINI AI'
+        }))
+      }
+
+      if (data.action === 'BLOCK') {
+        setResult(data)
+        setMessage(data.message || 'Đăng nhập bị chặn bởi chính sách rủi ro.')
+        return
+      }
+      
+      if (data.action === 'STEP_UP') {
+        setResult(data)
+        if (data.step_up_challenge_id) setStepUpId(data.step_up_challenge_id)
+        setMessage(data.message || 'Yêu cầu xác thực bổ sung bằng Passkey.')
+        return
+      }
+
+      // Trường hợp ALLOW (hoặc không có rủi ro)
       if (data.access_token) sessionStorage.setItem('session_token', data.access_token)
       sessionStorage.setItem('session_id', data.session_id)
       setActiveSession(data.session_id)
