@@ -37,4 +37,4 @@ Thumbs.db
 *.db
 logs/
 *.log              # <-- Thêm dòng này (bỏ qua mọi file log)
-backend/uploads/   # Rất tốt, tránh push file người dùng upload lên Git
+backend/uploads/   # Rất tốt, tránh push file người dùng upload lên Git"fido2-ai-security/" 
