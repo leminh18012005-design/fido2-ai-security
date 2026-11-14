@@ -17,6 +17,7 @@ from app.routers.user import router as user_router
 from app.routers.admin import router as admin_router
 from app.routers.account import router as account_router
 from app.routers.security_center import router as security_center_router
+from app.routers.notifications import router as notifications_router
 
 settings = get_settings()
 app = FastAPI(
@@ -52,6 +53,7 @@ app.include_router(tester_router)
 app.include_router(user_router)
 app.include_router(admin_router)
 app.include_router(security_center_router)
+app.include_router(notifications_router)
 
 
 @app.exception_handler(StarletteHTTPException)
