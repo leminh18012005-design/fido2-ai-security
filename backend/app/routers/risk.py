@@ -17,8 +17,7 @@ from app.schemas.risk import (
     RiskEvaluationRequest,
     RiskEvaluationResponse,
 )
-from app.services.risk_chat import GeminiRiskChat
-from app.services.risk_engine import RiskEngineUnavailable, get_risk_engine
+from app.services.risk_chat import GeminiRiskChat, RiskChatUnavailable
 
 router = APIRouter(prefix="/risk", tags=["risk"])
 
@@ -42,15 +41,16 @@ def risk_chat(payload: RiskChatRequest, request: Request, auth: AuthenticatedUse
         raise HTTPException(status_code=503, detail="GEMINI_API_KEY_MISSING")
     try:
         latest = db.scalar(
-            select(RiskAssessment).join(LoginAttempt).where(LoginAttempt.user_id == auth.user.id)
+            select(RiskAssessment).join(LoginAttempt).where(LoginAttempt.user_id == auth.user.id, RiskAssessment.explanation["risk_engine_v2"].is_not(None))
             .order_by(RiskAssessment.created_at.desc()).limit(1)
         )
+        latest_v2 = ((latest.explanation or {}).get("risk_engine_v2") if latest else None) or {}
         grounded = payload.model_copy(update={
-            "risk_score": float(latest.risk_score) if latest else None,
-            "risk_level": latest.risk_level.upper() if latest else None,
-            "action": {"allow": "ALLOW", "step_up": "STEP_UP", "deny": "BLOCK"}.get(latest.decision) if latest else None,
-            "explanation": (latest.explanation or {}).get("summary", "Latest account assessment") if latest else None,
-            "engine": "GEMINI AI" if latest else None,
+            "score": latest_v2.get("score"),
+            "risk_level": {"LOW": "LOW", "GUARDED": "MEDIUM", "HIGH": "MEDIUM", "CRITICAL": "HIGH"}.get(latest_v2.get("level")),
+            "action": {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}.get(latest_v2.get("decision")),
+            "explanation": latest_v2.get("explanation", "Latest Risk Engine V2 assessment") if latest_v2 else None,
+            "engine": "HYBRID RULE + AI" if latest_v2 else None,
         })
         counts = {
             "devices": db.scalar(select(func.count()).select_from(Device).where(Device.user_id == auth.user.id)) or 0,
@@ -67,7 +67,7 @@ def risk_chat(payload: RiskChatRequest, request: Request, auth: AuthenticatedUse
         grounded.history = list(grounded.history)
         grounded.question = f"Account security context (backend verified): {json.dumps(counts)}. User question: {payload.question}"
         answer = GeminiRiskChat(api_key, settings.gemini_model).answer(grounded)
-    except RiskEngineUnavailable as exc:
+    except RiskChatUnavailable as exc:
         raise HTTPException(status_code=503, detail=exc.error_code) from exc
     db.add(AuditLog(actor_id=auth.user.id, action="ai_recommendation_generated", entity_type="security_copilot", entity_id=None, ip_address=client_ip(request), details={"provider": "gemini"}))
     db.commit()
@@ -80,86 +80,70 @@ def risk_chat(payload: RiskChatRequest, request: Request, auth: AuthenticatedUse
     summary="Evaluate a verified login attempt",
     description="Evaluates an existing login attempt. This endpoint never creates a session.",
 )
-def evaluate_risk(payload: RiskEvaluationRequest, db: Session = Depends(get_db), auth: AuthenticatedUser = Depends(get_current_auth)) -> RiskEvaluationResponse:
+def evaluate_risk(payload: RiskEvaluationRequest, request: Request, db: Session = Depends(get_db), auth: AuthenticatedUser = Depends(get_current_auth)) -> RiskEvaluationResponse:
     if payload.user_id != auth.user.id:
         raise HTTPException(status_code=404, detail="Login attempt was not found for this user")
     attempt = db.get(LoginAttempt, payload.login_attempt_id)
     if attempt is None or attempt.user_id != payload.user_id:
         raise HTTPException(status_code=404, detail="Login attempt was not found for this user")
-    if attempt.completed_at is not None:
-        raise HTTPException(status_code=409, detail="Login attempt has already been evaluated")
+    if attempt.completed_at is not None or attempt.status != "pending":
+        raise HTTPException(status_code=409, detail="Login attempt has already been evaluated or is not pending")
+    if attempt.device_id is None:
+        raise HTTPException(status_code=409, detail="A server-recognized device is required for risk evaluation")
+    # This legacy endpoint accepts telemetry fields for compatibility, but must
+    # never trust them over the attempt already persisted by the backend.
+    if attempt.ip_address is None or str(attempt.ip_address) != str(payload.ip_address):
+        raise HTTPException(status_code=409, detail="Risk telemetry does not match the server-recorded login attempt")
+    if attempt.user_agent != payload.user_agent or attempt.method != "passkey":
+        raise HTTPException(status_code=409, detail="Risk telemetry does not match the verified authentication attempt")
+    if attempt.completed_at is not None or attempt.status != "pending":
+        raise HTTPException(status_code=409, detail="Login attempt has already been evaluated or is not pending")
+    device = db.scalar(select(Device).where(Device.id == attempt.device_id, Device.user_id == auth.user.id))
+    if device is None:
+        raise HTTPException(status_code=404, detail="Login device was not found for this user")
 
-    settings = get_settings()
     now = datetime.now(timezone.utc)
-    device = db.get(Device, payload.device_id) if payload.device_id else None
-    failed_attempts_10m = db.scalar(
-        select(func.count())
-        .select_from(LoginAttempt)
-        .where(
-            LoginAttempt.user_id == payload.user_id,
-            LoginAttempt.status == "failed",
-            LoginAttempt.created_at >= now - timedelta(minutes=10),
-        )
-    ) or 0
-    active_policy = db.scalar(select(RiskPolicy).where(RiskPolicy.is_active.is_(True)).limit(1))
-    context: dict[str, object] = {
-        "user_id": str(payload.user_id),
-        "credential_id": str(attempt.credential_id) if attempt.credential_id else None,
-        "device_id": str(attempt.device_id) if attempt.device_id else None,
-        "ip_address": str(attempt.ip_address),
-        "user_agent": attempt.user_agent or "unknown",
-        "location": None,
-        "login_time": attempt.created_at.isoformat(),
-        "known_device": device is not None and device.user_id == auth.user.id and device.login_count > 1,
-        "failed_attempts_10m": min(failed_attempts_10m, 100),
-        "login_hour_utc": payload.login_time.astimezone(timezone.utc).hour,
-        "challenge_duration_seconds": min(
-            max(int((now - attempt.created_at).total_seconds()), 0),
-            3600,
-        ),
-    }
-    if active_policy is not None:
-        context["allow_threshold"] = float(active_policy.allow_threshold)
-        context["deny_threshold"] = float(active_policy.deny_threshold)
-    try:
-        result = get_risk_engine().evaluate(context)
-    except RiskEngineUnavailable as exc:
-        db.rollback()
-        raise HTTPException(status_code=503, detail=exc.error_code) from exc
-    active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
-    active_policy_id = active_policy.id if active_policy else None
+    from app.services.login_risk_v2 import evaluate_login_risk_v2
 
-    attempt.status = ACTION_TO_ATTEMPT_STATUS[result.action]
+    evaluation, _v2_policy, integration = evaluate_login_risk_v2(
+        db, user=auth.user, device=device, attempt=attempt, now=now,
+        authentication_method="passkey",
+    )
+    if evaluation["hard_block"]:
+        raise HTTPException(status_code=403, detail="Authentication hard-block rule triggered")
+    score = int(evaluation["score"])
+    level = {"LOW": "LOW", "GUARDED": "MEDIUM", "HIGH": "MEDIUM", "CRITICAL": "HIGH"}[evaluation["level"]]
+    action = {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}[evaluation["decision"]]
+    db_risk_level = {"LOW": "low", "GUARDED": "medium", "HIGH": "medium", "CRITICAL": "high"}[evaluation["level"]]
+    active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
+    active_policy = integration["risk_policy"]
+    explanation = str(evaluation["explanation"])
+    if evaluation.get("ai_reasoning"):
+        explanation = f"{explanation} Gemini: {evaluation['ai_reasoning']}"
+    elif evaluation["ai_status"] != "SUCCESS":
+        explanation = f"{explanation} AI status: {evaluation['ai_status']}; deterministic rules continued without AI points."
+    evaluation["effective_decision"] = evaluation["decision"]
+    features = {"risk_engine_v2": evaluation, "signals": evaluation["signals"]}
+    attempt.status = {"ALLOW": "success", "STEP_UP": "step_up_required", "BLOCK": "blocked"}[action]
     attempt.completed_at = now
     assessment = RiskAssessment(
-        id=uuid4(),
-        login_attempt_id=attempt.id,
-        model_id=active_model_id,
-        policy_id=active_policy_id,
-        risk_score=result.score,
-        risk_level=result.level.lower(),
-        decision=ACTION_TO_DB[result.action],
-        features=context,
-        explanation={"summary": result.explanation, "engine": result.engine},
+        id=uuid4(), login_attempt_id=attempt.id, model_id=active_model_id,
+        policy_id=active_policy.id if active_policy else None,
+        v2_score_fraction=score / 100,
+        risk_level=db_risk_level, decision=ACTION_TO_DB[action],
+        features=features,
+        explanation={"summary": explanation, "engine": "HYBRID RULE + AI", "risk_engine_v2": evaluation},
     )
     db.add(assessment)
-    if result.action in {"STEP_UP", "BLOCK"}:
-        db.add(
-            SecurityAlert(
-                id=uuid4(),
-                user_id=payload.user_id,
-                risk_assessment_id=assessment.id,
-                type="high_risk_login",
-                severity="warning" if result.action == "STEP_UP" else "critical",
-                message=f"{'Additional verification required' if result.action == 'STEP_UP' else 'High-risk login blocked'}: {result.explanation}",
-            )
-        )
+    db.add(AuditLog(actor_id=auth.user.id, action="risk_engine_v2_evaluated", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": score, "decision": evaluation["decision"], "ai_status": evaluation["ai_status"], "config_version": evaluation["config_version"]}))
+    if action in {"STEP_UP", "BLOCK"}:
+        db.add(SecurityAlert(
+            id=uuid4(), user_id=payload.user_id, risk_assessment_id=assessment.id,
+            type="high_risk_login", severity="warning" if action == "STEP_UP" else "critical",
+            message=f"{'Additional verification required' if action == 'STEP_UP' else 'High-risk login blocked'}: {explanation}",
+        ))
     db.commit()
-
     return RiskEvaluationResponse(
-        risk_score=result.score,
-        risk_level=result.level,  # type: ignore[arg-type]
-        action=result.action,  # type: ignore[arg-type]
-        explanation=result.explanation,
-        engine=result.engine,  # type: ignore[arg-type]
+        score=score, risk_level=level, action=action,
+        explanation=explanation, engine="HYBRID RULE + AI", risk_v2=evaluation,
     )

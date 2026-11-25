@@ -5,7 +5,12 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from app.schemas.risk import RiskChatRequest
-from app.services.risk_engine import RiskEngineUnavailable
+
+
+class RiskChatUnavailable(RuntimeError):
+    def __init__(self, message: str, error_code: str) -> None:
+        super().__init__(message)
+        self.error_code = error_code
 
 logger = logging.getLogger(__name__)
 
@@ -14,8 +19,8 @@ APP_GUIDE = (
     "unread-alert counts and last successful login. Profile edits personal/contact details "
     "and avatar; its Security section sets or changes the password, and Google can be linked "
     "when available. Passkeys lists credentials; users can add, rename, or revoke one, but "
-    "cannot revoke their last active passkey. Devices lists recognized devices; Trust/Untrust "
-    "changes device trust, while Revoke sessions ends sessions for that device. Sessions lists "
+    "cannot revoke their last active passkey. Devices lists recognized devices and their "
+    "login history; Revoke sessions ends sessions for that device. Sessions lists "
     "the account's sessions; users can revoke one session or use Logout all, which also ends "
     "the current session. Security history shows login attempts and alerts; unread alerts can "
     "be marked read. Risk simulation has been removed. Account recovery uses a one-time recovery "
@@ -25,8 +30,9 @@ APP_GUIDE = (
     "requires an enrolled passkey. "
     "Admin area (admin role only): Dashboard shows system-wide counts, recent logins and "
     "alerts; selecting a risk-level count opens up to 100 latest matching assessments. Users "
-    "searches accounts and changes account status. Risk policies lists policies and the UI "
-    "allows editing allow/deny thresholds. Audit logs lists recorded administrative/security "
+    "searches accounts and changes account status. Risk Engine V2 shows the only login risk "
+    "formula and lets admins edit rule points, category caps and decision thresholds. Login "
+    "protection controls failed-attempt lockout, verification and session expiry only. Audit logs lists recorded administrative/security "
     "events. Risk feedback labels assessments as legitimate or fraud; this records feedback "
     "and does not itself retrain a model. AI models lists/adds model metadata only; adding an "
     "entry does not upload or train a model. Admin passkey setup is a one-time local enrollment "
@@ -45,9 +51,9 @@ class GeminiRiskChat:
 
     def answer(self, payload: RiskChatRequest) -> str:
         context = None
-        if payload.risk_score is not None:
+        if payload.score is not None:
             context = {
-                "risk_score_percent": round(payload.risk_score * 100),
+                "risk_engine_v2_score": payload.score,
                 "risk_level": payload.risk_level,
                 "recommended_action": payload.action,
                 "risk_engine": payload.engine,
@@ -124,7 +130,7 @@ class GeminiRiskChat:
                 error_code = "GEMINI_PROVIDER_ERROR"
             else:
                 error_code = "GEMINI_INVALID_RESPONSE"
-            raise RiskEngineUnavailable(
+            raise RiskChatUnavailable(
                 "Gemini chat is unavailable.",
                 error_code=error_code,
             ) from exc

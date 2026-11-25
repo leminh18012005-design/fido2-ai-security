@@ -230,18 +230,7 @@ def revoke_passkey(credential_id: UUID, request: Request, auth: AuthenticatedUse
 @router.get("/devices", summary="List the current user's devices")
 def list_devices(auth: AuthenticatedUser = Depends(get_current_auth), db: Session = Depends(get_db)) -> list[dict[str, object]]:
     rows = db.scalars(select(Device).where(Device.user_id == auth.user.id).order_by(Device.last_seen_at.desc())).all()
-    return [{"id": str(row.id), "device_name": row.device_name, "device_type": row.device_type, "os": row.os, "browser": row.browser, "is_trusted": row.is_trusted, "last_ip": str(row.last_ip) if row.last_ip else None, "last_seen_at": row.last_seen_at, "login_count": row.login_count} for row in rows]
-
-
-@router.patch("/devices/{device_id}/trust", summary="Trust or untrust a device")
-def set_device_trust(device_id: UUID, payload: dict[str, bool], request: Request, auth: AuthenticatedUser = Depends(get_current_auth), db: Session = Depends(get_db)) -> dict[str, object]:
-    device = db.scalar(select(Device).where(Device.id == device_id, Device.user_id == auth.user.id))
-    if device is None:
-        raise HTTPException(status_code=404, detail="Device was not found")
-    device.is_trusted = bool(payload.get("is_trusted", False))
-    _audit(db, auth.user.id, "device_trust_changed", "device", str(device.id), request)
-    db.commit()
-    return {"success": True, "device_id": str(device.id), "is_trusted": device.is_trusted}
+    return [{"id": str(row.id), "device_name": row.device_name, "device_type": row.device_type, "os": row.os, "browser": row.browser, "recognized": db.scalar(select(LoginAttempt.id).where(LoginAttempt.user_id == auth.user.id, LoginAttempt.device_id == row.id, LoginAttempt.status == "success").limit(1)) is not None, "last_ip": str(row.last_ip) if row.last_ip else None, "last_seen_at": row.last_seen_at, "login_count": row.login_count} for row in rows]
 
 
 @router.delete("/devices/{device_id}", summary="Revoke device sessions")
@@ -251,7 +240,6 @@ def revoke_device(device_id: UUID, request: Request, auth: AuthenticatedUser = D
         raise HTTPException(status_code=404, detail="Device was not found")
     now = datetime.now(timezone.utc)
     db.query(UserSession).filter(UserSession.device_id == device.id, UserSession.user_id == auth.user.id, UserSession.revoked_at.is_(None)).update({"revoked_at": now, "revoked_reason": "device_revoked"}, synchronize_session=False)
-    device.is_trusted = False
     _audit(db, auth.user.id, "device_sessions_revoked", "device", str(device.id), request)
     db.commit()
     return {"success": True, "message": "Active sessions for this device were revoked"}
@@ -294,7 +282,7 @@ def login_history(auth: AuthenticatedUser = Depends(get_current_auth), db: Sessi
         .order_by(LoginAttempt.created_at.desc())
         .limit(100)
     ).all()
-    return [{"id": str(attempt.id), "created_at": attempt.created_at, "ip_address": str(attempt.ip_address), "user_agent": attempt.user_agent, "city": attempt.city, "country_code": attempt.country_code, "method": attempt.method, "status": attempt.status, "is_simulated": attempt.is_simulated, "risk_score": float(assessment.risk_score) if assessment else None, "risk_level": assessment.risk_level.upper() if assessment else None, "decision": {"allow": "ALLOW", "step_up": "STEP_UP", "deny": "BLOCK"}.get(assessment.decision) if assessment else None} for attempt, assessment in rows]
+    return [{"id": str(attempt.id), "created_at": attempt.created_at, "ip_address": str(attempt.ip_address), "user_agent": attempt.user_agent, "city": attempt.city, "country_code": attempt.country_code, "method": attempt.method, "status": attempt.status, "is_simulated": attempt.is_simulated, "score": ((assessment.explanation or {}).get("risk_engine_v2") or {}).get("score") if assessment else None, "risk_engine_v2": ((assessment.explanation or {}).get("risk_engine_v2") if assessment else None), "risk_level": ((assessment.explanation or {}).get("risk_engine_v2") or {}).get("level") if assessment else None, "decision": ((assessment.explanation or {}).get("risk_engine_v2") or {}).get("decision") if assessment else None} for attempt, assessment in rows]
 
 
 @router.get("/security/alerts", summary="List the current user's security alerts")

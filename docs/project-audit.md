@@ -31,7 +31,7 @@ Backend packages are declared in `backend/requirements.txt`; test-only packages 
 
 ## F. Architecture
 
-React/Vite + `@simplewebauthn/browser` calls FastAPI. FastAPI maps to the existing PostgreSQL schema using synchronous SQLAlchemy. WebAuthn verification uses `webauthn` 2.8.0. Risk decisions use a `RiskEngine` interface with an explicitly labeled mock implementation.
+React/Vite + `@simplewebauthn/browser` calls FastAPI. FastAPI maps to PostgreSQL using synchronous SQLAlchemy. WebAuthn verification uses `webauthn` 2.8.0. Verified logins use Risk Engine V2: deterministic rule scoring contributes at most 95 points and optional Gemini anomaly analysis contributes at most 5; the backend alone applies the login decision. Tester simulations remain separate from production login scoring.
 
 ## G. Verification and remaining work
 
@@ -40,5 +40,5 @@ React/Vite + `@simplewebauthn/browser` calls FastAPI. FastAPI maps to the existi
 - Python compilation succeeds; 12 backend tests pass; the Vite production build succeeds.
 - The user interface loads locally and exposes sign-in, registration, first-time admin enrollment, and tester simulation.
 - Passkey registration and login still require a real authenticator in the user's browser. No passkeys were created during setup.
-- The risk engine remains explicitly marked `DEMO / MOCK AI`; connecting a real risk model/service requires that service and its credentials.
+- Gemini analysis requires a server-side `GEMINI_API_KEY`; if it is unavailable, deterministic rules continue and AI points stay at zero.
 - The bundled Python 3.12.14 runtime was used for validation; Python 3.14.7 was reported by the user but was not the runtime used by the project virtual environment.

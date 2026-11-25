@@ -12,72 +12,28 @@ from app.models.entities import (
     AuditLog,
     Credential,
     Device,
-    DeviceTrustPolicy,
-    DeviceTrustScore,
+    RiskEngineV2Policy,
+    RiskEngineV2PolicyHistory,
     LoginAttempt,
     RiskAssessment,
     RiskFeedback,
     RiskPolicy,
-    SecurityPolicyHistory,
     SecurityAlert,
     User,
     UserSession,
 )
-from app.schemas.admin import AIModelCreate, DeviceTrustPolicyUpdate, RiskFeedbackCreate, RiskPolicyUpdate, UserStatusUpdate
+from app.schemas.admin import AIModelCreate, RiskEngineV2ConfigUpdate, RiskFeedbackCreate, RiskPolicyUpdate, UserStatusUpdate
 from app.security import AuthenticatedUser, require_admin
 from app.utils.request import client_ip
-from app.services.device_lifecycle import lifecycle_assessment
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 
-def _adaptive_policy_data(row: DeviceTrustPolicy) -> dict[str, object]:
-    return {"id": str(row.id), "name": row.name, "min_device_trust_score": row.min_device_trust_score, "low_trust_action": row.low_trust_action, "high_login_risk_threshold": float(row.high_login_risk_threshold), "high_risk_action": row.high_risk_action, "inactive_after_days": row.inactive_after_days, "suspicious_drop_points": row.suspicious_drop_points, "is_active": row.is_active, "updated_at": row.updated_at}
+def _risk_engine_v2_policy_data(row: RiskEngineV2Policy) -> dict[str, object]:
+    from app.services.risk_v2 import RULE_CATALOG, effective_risk_config
 
-
-def _device_security_metrics(db: Session, policy: DeviceTrustPolicy | None = None) -> dict[str, int]:
-    now = datetime.now(timezone.utc)
-    policy = policy or db.scalar(select(DeviceTrustPolicy).where(DeviceTrustPolicy.is_active.is_(True)).limit(1))
-    inactive_days = policy.inactive_after_days if policy else 30
-    drop_points = policy.suspicious_drop_points if policy else 20
-    min_score = policy.min_device_trust_score if policy else 40
-    devices = db.scalars(select(Device)).all()
-    ranked_scores = select(
-        DeviceTrustScore.device_id.label("device_id"),
-        DeviceTrustScore.score.label("score"),
-        func.row_number().over(
-            partition_by=DeviceTrustScore.device_id,
-            order_by=DeviceTrustScore.calculated_at.desc(),
-        ).label("position"),
-    ).subquery()
-    trust_rows = db.execute(
-        select(ranked_scores.c.device_id, ranked_scores.c.score)
-        .where(ranked_scores.c.position <= 2)
-        .order_by(ranked_scores.c.device_id, ranked_scores.c.position)
-    ).all()
-    history: dict[UUID, list[int]] = {}
-    for device_id, score_value in trust_rows:
-        values = history.setdefault(device_id, [])
-        if len(values) < 2:
-            values.append(score_value)
-    suspicious = inactive = trusted = 0
-    for device in devices:
-        scores = history.get(device.id, [])
-        score = scores[0] if scores else 50
-        lifecycle = lifecycle_assessment(
-            last_seen_at=device.last_seen_at,
-            trust_score=score,
-            latest_score=scores[0] if scores else None,
-            previous_score=scores[1] if len(scores) > 1 else None,
-            inactive_after_days=inactive_days,
-            suspicious_drop_points=drop_points,
-            min_trust_score=min_score,
-            now=now,
-        )
-        suspicious += int(lifecycle["suspicious"])
-        inactive += int(lifecycle["inactive"])
-        trusted += int(device.is_trusted)
-    return {"total_devices": len(devices), "trusted_devices": trusted, "suspicious_devices": suspicious, "inactive_devices": inactive}
+    config = effective_risk_config(row.config)
+    return {"id": str(row.id), "name": row.name, "config": config, "risk_engine_v2_config": config, "risk_engine_v2_rule_catalog": RULE_CATALOG, "is_active": row.is_active, "updated_at": row.updated_at}
 
 
 def _audit(db: Session, actor: AuthenticatedUser, action: str, entity_type: str, entity_id: str, request: Request, details: dict | None = None) -> None:
@@ -85,22 +41,6 @@ def _audit(db: Session, actor: AuthenticatedUser, action: str, entity_type: str,
 
 
 def _alert_summary(db: Session, alert: SecurityAlert) -> dict[str, object]:
-    approval_available = False
-    if (
-        alert.type == "high_risk_login"
-        and alert.severity == "warning"
-        and alert.resolved_at is None
-        and alert.risk_assessment_id
-    ):
-        assessment = db.get(RiskAssessment, alert.risk_assessment_id)
-        if assessment is not None and assessment.explanation and assessment.explanation.get("engine") == "GEMINI AI":
-            attempt = db.get(LoginAttempt, assessment.login_attempt_id)
-            approval_available = bool(
-                attempt
-                and not attempt.is_simulated
-                and attempt.status == "step_up_required"
-                and attempt.device_id
-            )
     return {
         "id": str(alert.id),
         "user_id": str(alert.user_id),
@@ -109,7 +49,6 @@ def _alert_summary(db: Session, alert: SecurityAlert) -> dict[str, object]:
         "message": alert.message,
         "created_at": alert.created_at,
         "resolved_at": alert.resolved_at,
-        "approval_available": approval_available,
     }
 
 
@@ -124,7 +63,7 @@ def dashboard(_: AuthenticatedUser = Depends(require_admin), db: Session = Depen
     blocked = db.scalar(select(func.count()).select_from(LoginAttempt).where(LoginAttempt.status == "blocked")) or 0
     step_up = db.scalar(select(func.count()).select_from(LoginAttempt).where(LoginAttempt.status == "step_up_required")) or 0
     recent = db.execute(select(LoginAttempt, RiskAssessment).outerjoin(RiskAssessment, RiskAssessment.login_attempt_id == LoginAttempt.id).order_by(LoginAttempt.created_at.desc()).limit(15)).all()
-    risk_counts = {level: db.scalar(select(func.count()).select_from(RiskAssessment).where(RiskAssessment.risk_level == level)) or 0 for level in ("low", "medium", "high")}
+    risk_counts = {level: db.scalar(select(func.count()).select_from(RiskAssessment).where(RiskAssessment.explanation["risk_engine_v2"]["level"].as_string() == level)) or 0 for level in ("LOW", "GUARDED", "HIGH", "CRITICAL")}
     alerts = db.scalars(select(SecurityAlert).order_by(SecurityAlert.created_at.desc()).limit(8)).all()
     return {
         "users": {"total": total_users, "active": active_users, "locked": locked_users},
@@ -133,16 +72,9 @@ def dashboard(_: AuthenticatedUser = Depends(require_admin), db: Session = Depen
         "blocked_logins": blocked,
         "step_up_events": step_up,
         "risk_distribution": risk_counts,
-        "device_security": _device_security_metrics(db),
-        "recent_logins": [{"id": str(attempt.id), "username": attempt.username_input, "ip_address": str(attempt.ip_address), "status": attempt.status, "created_at": attempt.created_at, "risk_level": assessment.risk_level if assessment else None, "decision": assessment.decision if assessment else None} for attempt, assessment in recent],
+        "recent_logins": [{"id": str(attempt.id), "username": attempt.username_input, "ip_address": str(attempt.ip_address), "status": attempt.status, "created_at": attempt.created_at, "score": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score") if assessment else None, "risk_level": (assessment.explanation or {}).get("risk_engine_v2", {}).get("level") if assessment else None, "decision": (assessment.explanation or {}).get("risk_engine_v2", {}).get("decision") if assessment else None} for attempt, assessment in recent],
         "recent_alerts": [_alert_summary(db, alert) for alert in alerts],
     }
-
-
-@router.get("/security-dashboard", summary="Get aggregated device trust and lifecycle metrics")
-def security_dashboard(_: AuthenticatedUser = Depends(require_admin), db: Session = Depends(get_db)) -> dict[str, object]:
-    policy = db.scalar(select(DeviceTrustPolicy).where(DeviceTrustPolicy.is_active.is_(True)).limit(1))
-    return {"generated_at": datetime.now(timezone.utc), "devices": _device_security_metrics(db, policy)}
 
 
 @router.get("/users", summary="Search and list users")
@@ -181,7 +113,7 @@ def update_user_status(user_id: UUID, payload: UserStatusUpdate, request: Reques
 @router.get("/risk-policies", summary="List risk policies")
 def list_risk_policies(_: AuthenticatedUser = Depends(require_admin), db: Session = Depends(get_db)) -> list[dict[str, object]]:
     rows = db.scalars(select(RiskPolicy).order_by(RiskPolicy.created_at.desc())).all()
-    return [{"id": str(row.id), "name": row.name, "allow_threshold": float(row.allow_threshold), "deny_threshold": float(row.deny_threshold), "max_failed_attempts": row.max_failed_attempts, "lockout_minutes": row.lockout_minutes, "step_up_methods": row.step_up_methods, "otp_ttl_seconds": row.otp_ttl_seconds, "session_ttl_minutes": row.session_ttl_minutes, "blocked_countries": row.blocked_countries, "is_active": row.is_active, "updated_at": row.updated_at} for row in rows]
+    return [{"id": str(row.id), "name": row.name, "max_failed_attempts": row.max_failed_attempts, "lockout_minutes": row.lockout_minutes, "step_up_methods": row.step_up_methods, "otp_ttl_seconds": row.otp_ttl_seconds, "session_ttl_minutes": row.session_ttl_minutes, "is_active": row.is_active, "updated_at": row.updated_at} for row in rows]
 
 
 @router.patch("/risk-policies/{policy_id}", summary="Update an existing risk policy")
@@ -190,10 +122,6 @@ def update_risk_policy(policy_id: UUID, payload: RiskPolicyUpdate, request: Requ
     if policy is None:
         raise HTTPException(status_code=404, detail="Risk policy was not found")
     changes = payload.model_dump(exclude_unset=True)
-    allow = changes.get("allow_threshold", policy.allow_threshold)
-    deny = changes.get("deny_threshold", policy.deny_threshold)
-    if allow >= deny:
-        raise HTTPException(status_code=422, detail="allow_threshold must be lower than deny_threshold")
     if changes.get("is_active") is True:
         db.query(RiskPolicy).filter(RiskPolicy.id != policy.id, RiskPolicy.is_active.is_(True)).update({"is_active": False}, synchronize_session=False)
     for field, value in changes.items():
@@ -202,41 +130,6 @@ def update_risk_policy(policy_id: UUID, payload: RiskPolicyUpdate, request: Requ
     _audit(db, actor, "risk_policy_updated", "risk_policy", str(policy.id), request, jsonable_encoder(changes))
     db.commit()
     return {"success": True, "policy_id": str(policy.id), "updated_fields": sorted(changes)}
-
-
-@router.get("/device-trust-policies", summary="List adaptive device trust policies")
-def list_device_trust_policies(_: AuthenticatedUser = Depends(require_admin), db: Session = Depends(get_db)) -> list[dict[str, object]]:
-    rows = db.scalars(select(DeviceTrustPolicy).order_by(DeviceTrustPolicy.created_at.desc())).all()
-    return [_adaptive_policy_data(row) for row in rows]
-
-
-@router.patch("/device-trust-policies/{policy_id}", summary="Update adaptive device trust policy")
-def update_device_trust_policy(policy_id: UUID, payload: DeviceTrustPolicyUpdate, request: Request, actor: AuthenticatedUser = Depends(require_admin), db: Session = Depends(get_db)) -> dict[str, object]:
-    policy = db.get(DeviceTrustPolicy, policy_id)
-    if policy is None:
-        raise HTTPException(status_code=404, detail="Device trust policy was not found")
-    changes = payload.model_dump(exclude_unset=True)
-    if policy.is_active and changes.get("is_active") is False:
-        active_count = db.scalar(select(func.count()).select_from(DeviceTrustPolicy).where(DeviceTrustPolicy.is_active.is_(True))) or 0
-        if active_count <= 1:
-            raise HTTPException(status_code=409, detail="At least one adaptive device trust policy must remain active")
-    if changes.get("is_active") is True:
-        db.query(DeviceTrustPolicy).filter(DeviceTrustPolicy.id != policy.id, DeviceTrustPolicy.is_active.is_(True)).update({"is_active": False}, synchronize_session=False)
-    for field, value in changes.items():
-        setattr(policy, field, value)
-    policy.updated_by = actor.user.id
-    policy.updated_at = datetime.now(timezone.utc)
-    snapshot = jsonable_encoder(_adaptive_policy_data(policy))
-    db.add(SecurityPolicyHistory(id=uuid4(), policy_id=policy.id, actor_id=actor.user.id, snapshot=snapshot))
-    _audit(db, actor, "device_trust_policy_updated", "device_trust_policy", str(policy.id), request, {"changed_fields": sorted(changes)})
-    db.commit()
-    return {"success": True, "policy": _adaptive_policy_data(policy)}
-
-
-@router.get("/device-trust-policies/history", summary="Read adaptive policy history")
-def device_trust_policy_history(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), _: AuthenticatedUser = Depends(require_admin), db: Session = Depends(get_db)) -> dict[str, object]:
-    rows = db.scalars(select(SecurityPolicyHistory).order_by(SecurityPolicyHistory.created_at.desc()).offset(offset).limit(limit)).all()
-    return {"items": [{"id": str(row.id), "policy_id": str(row.policy_id), "actor_id": str(row.actor_id) if row.actor_id else None, "snapshot": row.snapshot, "created_at": row.created_at} for row in rows], "limit": limit, "offset": offset}
 
 
 @router.get("/audit-logs", summary="Browse security audit events")
@@ -250,54 +143,57 @@ def list_risk_assessments(limit: int = Query(default=100, ge=1, le=500), _: Auth
     rows = db.execute(
         select(RiskAssessment, LoginAttempt)
         .join(LoginAttempt, LoginAttempt.id == RiskAssessment.login_attempt_id)
+        .where(RiskAssessment.explanation["risk_engine_v2"].is_not(None))
         .order_by(RiskAssessment.created_at.desc())
         .limit(limit)
     ).all()
-    return [{"id": str(assessment.id), "login_attempt_id": str(attempt.id), "user_id": str(attempt.user_id) if attempt.user_id else None, "username": attempt.username_input, "risk_score": float(assessment.risk_score), "risk_level": assessment.risk_level, "decision": assessment.decision, "is_simulated": attempt.is_simulated, "created_at": assessment.created_at} for assessment, attempt in rows]
+    return [{"id": str(assessment.id), "login_attempt_id": str(attempt.id), "user_id": str(attempt.user_id) if attempt.user_id else None, "username": attempt.username_input, "score": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score"), "risk_engine_v2": (assessment.explanation or {}).get("risk_engine_v2"), "risk_level": (assessment.explanation or {}).get("risk_engine_v2", {}).get("level"), "decision": (assessment.explanation or {}).get("risk_engine_v2", {}).get("decision"), "is_simulated": attempt.is_simulated, "created_at": assessment.created_at} for assessment, attempt in rows]
 
 
-@router.post("/security-alerts/{alert_id}/approve-device", summary="Approve a flagged device for a future login retry")
-def approve_flagged_device(
-    alert_id: UUID,
+@router.get("/risk-engine-v2/config", summary="Read active Risk Engine V2 configuration")
+def get_risk_engine_v2_config(_: AuthenticatedUser = Depends(require_admin), db: Session = Depends(get_db)) -> dict[str, object]:
+    from app.services.risk_v2 import RULE_CATALOG, effective_risk_config
+
+    policy = db.scalar(select(RiskEngineV2Policy).where(RiskEngineV2Policy.is_active.is_(True)).limit(1))
+    if policy is None:
+        raise HTTPException(status_code=503, detail="Risk Engine V2 configuration is not initialized")
+    config = effective_risk_config(policy.config)
+    return {"config": config, "policy": _risk_engine_v2_policy_data(policy), "rule_catalog": RULE_CATALOG}
+
+
+@router.get("/risk-engine-v2/history", summary="Read Risk Engine V2 configuration history")
+def risk_engine_v2_history(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), _: AuthenticatedUser = Depends(require_admin), db: Session = Depends(get_db)) -> dict[str, object]:
+    rows = db.scalars(select(RiskEngineV2PolicyHistory).order_by(RiskEngineV2PolicyHistory.created_at.desc()).offset(offset).limit(limit)).all()
+    return {"items": [{"id": str(row.id), "policy_id": str(row.policy_id), "actor_id": str(row.actor_id) if row.actor_id else None, "snapshot": row.snapshot, "created_at": row.created_at} for row in rows], "limit": limit, "offset": offset}
+
+
+@router.patch("/risk-engine-v2/config", summary="Update Risk Engine V2 configuration")
+def update_risk_engine_v2_config(
+    payload: RiskEngineV2ConfigUpdate,
     request: Request,
     actor: AuthenticatedUser = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
-    alert = db.get(SecurityAlert, alert_id)
-    if alert is None:
-        raise HTTPException(status_code=404, detail="Security alert was not found")
-    if alert.type != "high_risk_login" or alert.severity != "warning" or alert.resolved_at is not None:
-        raise HTTPException(status_code=409, detail="This alert is not awaiting device review")
-    if alert.risk_assessment_id is None:
-        raise HTTPException(status_code=409, detail="The alert has no linked risk assessment")
-    assessment = db.get(RiskAssessment, alert.risk_assessment_id)
-    if assessment is None or assessment.explanation is None or assessment.explanation.get("engine") != "GEMINI AI":
-        raise HTTPException(status_code=409, detail="Only Gemini risk alerts can be approved here")
-    attempt = db.get(LoginAttempt, assessment.login_attempt_id)
-    if attempt is None or attempt.is_simulated or attempt.status != "step_up_required" or attempt.device_id is None:
-        raise HTTPException(status_code=409, detail="This alert has no eligible login device")
-    device = db.get(Device, attempt.device_id)
-    if device is None or device.user_id != alert.user_id:
-        raise HTTPException(status_code=409, detail="The login device is unavailable")
+    from app.services.risk_v2 import RULE_CATALOG, validate_risk_config
 
-    device.is_trusted = True
-    alert.is_read = True
-    alert.resolved_at = datetime.now(timezone.utc)
-    _audit(
-        db,
-        actor,
-        "gemini_risk_device_approved",
-        "security_alert",
-        str(alert.id),
-        request,
-        {"device_id": str(device.id), "login_attempt_id": str(attempt.id)},
-    )
+    policy = db.scalar(select(RiskEngineV2Policy).where(RiskEngineV2Policy.is_active.is_(True)).with_for_update().limit(1))
+    if policy is None:
+        raise HTTPException(status_code=503, detail="Risk Engine V2 configuration is not initialized")
+    effective = validate_risk_config(payload.config)
+    current = policy.config or {}
+    try:
+        major, minor, patch = (int(part) for part in str(current.get("version", "risk-v2.0.0")).removeprefix("risk-v").split("."))
+        effective["version"] = f"risk-v{major}.{minor}.{patch + 1}"
+    except (ValueError, TypeError):
+        effective["version"] = "risk-v2.0.1"
+    policy.config = validate_risk_config(effective)
+    policy.updated_by = actor.user.id
+    policy.updated_at = datetime.now(timezone.utc)
+    snapshot = jsonable_encoder(_risk_engine_v2_policy_data(policy))
+    db.add(RiskEngineV2PolicyHistory(id=uuid4(), policy_id=policy.id, actor_id=actor.user.id, snapshot=snapshot))
+    _audit(db, actor, "risk_engine_v2_config_updated", "risk_engine_v2_policy", str(policy.id), request, {"version": policy.config["version"]})
     db.commit()
-    return {
-        "success": True,
-        "message": "Device approved. The user must retry Passkey login.",
-        "device_id": str(device.id),
-    }
+    return {"success": True, "config": policy.config, "rule_catalog": RULE_CATALOG, "policy": _risk_engine_v2_policy_data(policy)}
 
 
 @router.post("/risk-feedback", summary="Label an assessment as legitimate or fraud")

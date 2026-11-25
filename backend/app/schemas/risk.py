@@ -20,11 +20,12 @@ class RiskEvaluationRequest(BaseModel):
 
 class RiskEvaluationResponse(BaseModel):
     success: bool = True
-    risk_score: float = Field(ge=0, le=1)
+    score: int = Field(ge=0, le=100)
     risk_level: Literal["LOW", "MEDIUM", "HIGH"]
     action: Literal["ALLOW", "STEP_UP", "BLOCK"]
     explanation: str
-    engine: Literal["GEMINI AI"] = "GEMINI AI"
+    engine: Literal["HYBRID RULE + AI"] = "HYBRID RULE + AI"
+    risk_v2: dict[str, object] | None = None
 
 
 class RiskChatMessage(BaseModel):
@@ -39,15 +40,15 @@ class RiskChatRequest(BaseModel):
 
     question: str = Field(min_length=1, max_length=1000)
     history: list[RiskChatMessage] = Field(default_factory=list, max_length=12)
-    risk_score: float | None = Field(default=None, ge=0, le=1)
+    score: int | None = Field(default=None, ge=0, le=100)
     risk_level: Literal["LOW", "MEDIUM", "HIGH"] | None = None
     action: Literal["ALLOW", "STEP_UP", "BLOCK"] | None = None
     explanation: str | None = Field(default=None, min_length=1, max_length=500)
-    engine: Literal["GEMINI AI"] | None = None
+    engine: Literal["HYBRID RULE + AI"] | None = None
 
     @model_validator(mode="after")
     def validate_assessment_context(self) -> "RiskChatRequest":
-        context_values = (self.risk_score, self.risk_level, self.action, self.explanation)
+        context_values = (self.score, self.risk_level, self.action, self.explanation)
         if any(value is not None for value in context_values) and any(value is None for value in context_values):
             raise ValueError("Risk assessment context must be complete or omitted")
         return self

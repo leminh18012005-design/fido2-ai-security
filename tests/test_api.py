@@ -38,15 +38,15 @@ def test_required_auth_and_risk_contract_routes_are_documented() -> None:
         "/profile/avatar",
         "/risk/evaluate",
         "/risk/chat",
-        "/admin/security-alerts/{alert_id}/approve-device",
         "/auth/step-up/passkey/verify",
         "/security/lockdown",
         "/security/overview",
-        "/admin/device-trust-policies",
-        "/admin/device-trust-policies/{policy_id}",
-        "/admin/security-dashboard",
+        "/admin/risk-engine-v2/config",
+        "/admin/risk-engine-v2/history",
     }
     assert expected.issubset(paths)
+    assert "/admin/device-trust-policies" not in paths
+    assert "/admin/security-dashboard" not in paths
 
 
 def test_http_errors_use_the_shared_response_shape() -> None:

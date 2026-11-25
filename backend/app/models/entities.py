@@ -77,25 +77,11 @@ class Device(Base):
     device_type: Mapped[str | None] = mapped_column(String(20))
     os: Mapped[str | None] = mapped_column(String(50))
     browser: Mapped[str | None] = mapped_column(String(50))
-    is_trusted: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
     login_count: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     last_ip: Mapped[str | None] = mapped_column(INET)
     last_country: Mapped[str | None] = mapped_column(CHAR(2))
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
-
-
-class DeviceTrustScore(Base):
-    __tablename__ = "device_trust_scores"
-
-    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
-    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    device_id: Mapped[UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, index=True)
-    score: Mapped[int] = mapped_column(SmallInteger, nullable=False)
-    level: Mapped[str] = mapped_column(String(24), nullable=False)
-    confidence: Mapped[Decimal] = mapped_column(Numeric(4, 3), nullable=False)
-    factors: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    calculated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
 
 
 class DeviceSecurityEvent(Base):
@@ -109,28 +95,23 @@ class DeviceSecurityEvent(Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
 
 
-class DeviceTrustPolicy(Base):
-    __tablename__ = "device_trust_policies"
+class RiskEngineV2Policy(Base):
+    __tablename__ = "risk_engine_v2_policies"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
-    min_device_trust_score: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="40")
-    low_trust_action: Mapped[str] = mapped_column(String(24), nullable=False, server_default="step_up")
-    high_login_risk_threshold: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False, server_default="0.7000")
-    high_risk_action: Mapped[str] = mapped_column(String(24), nullable=False, server_default="block")
-    inactive_after_days: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="30")
-    suspicious_drop_points: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="20")
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     updated_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
 
 
-class SecurityPolicyHistory(Base):
-    __tablename__ = "security_policy_history"
+class RiskEngineV2PolicyHistory(Base):
+    __tablename__ = "risk_engine_v2_policy_history"
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
-    policy_id: Mapped[UUID] = mapped_column(ForeignKey("device_trust_policies.id", ondelete="CASCADE"), nullable=False, index=True)
+    policy_id: Mapped[UUID] = mapped_column(ForeignKey("risk_engine_v2_policies.id", ondelete="CASCADE"), nullable=False, index=True)
     actor_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False)
@@ -205,8 +186,6 @@ class RiskPolicy(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
-    allow_threshold: Mapped[Decimal] = mapped_column(Numeric(4, 3), server_default="0.300", nullable=False)
-    deny_threshold: Mapped[Decimal] = mapped_column(Numeric(4, 3), server_default="0.700", nullable=False)
     max_failed_attempts: Mapped[int] = mapped_column(Integer, server_default=text("5"), nullable=False)
     lockout_minutes: Mapped[int] = mapped_column(Integer, server_default=text("15"), nullable=False)
     step_up_methods: Mapped[list[str]] = mapped_column(ARRAY(db_enum("auth_method", "passkey", "email_otp", "recovery_code")), server_default=text("'{}'"), nullable=False)
@@ -248,7 +227,7 @@ class RiskAssessment(Base):
     login_attempt_id: Mapped[UUID] = mapped_column(ForeignKey("login_attempts.id", ondelete="CASCADE"), unique=True, nullable=False)
     model_id: Mapped[UUID | None] = mapped_column(ForeignKey("ai_models.id", ondelete="SET NULL"))
     policy_id: Mapped[UUID | None] = mapped_column(ForeignKey("risk_policies.id", ondelete="SET NULL"))
-    risk_score: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False)
+    v2_score_fraction: Mapped[Decimal] = mapped_column("risk_score", Numeric(5, 4), nullable=False)
     risk_level: Mapped[str] = mapped_column(db_enum("risk_level", "low", "medium", "high"), nullable=False)
     decision: Mapped[str] = mapped_column(db_enum("risk_decision", "allow", "step_up", "deny"), nullable=False)
     features: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)

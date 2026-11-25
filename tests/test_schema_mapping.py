@@ -17,7 +17,8 @@ def test_sqlalchemy_models_match_all_ddl_tables_and_columns() -> None:
     migration = (ROOT / "database" / "migrations" / "20261028_01_account_auth_profile.sql").read_text(encoding="utf-8")
     trust_migration = (ROOT / "database" / "migrations" / "20261107_01_device_trust.sql").read_text(encoding="utf-8")
     adaptive_migration = (ROOT / "database" / "migrations" / "20261108_01_adaptive_security.sql").read_text(encoding="utf-8")
-    sql += "\n" + migration + "\n" + trust_migration + "\n" + adaptive_migration
+    v2_migration = (ROOT / "database" / "migrations" / "20261126_01_risk_engine_v2_policy.sql").read_text(encoding="utf-8")
+    sql += "\n" + migration + "\n" + trust_migration + "\n" + adaptive_migration + "\n" + v2_migration
     declared: dict[str, set[str]] = {}
     for table, body in re.findall(r"CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(\w+)\s*\((.*?)\n\);", sql, flags=re.I | re.S):
         columns = set()
@@ -31,6 +32,13 @@ def test_sqlalchemy_models_match_all_ddl_tables_and_columns() -> None:
         table_name: set(table.columns.keys())
         for table_name, table in Base.metadata.tables.items()
     }
+    retired_tables = {"device_trust_scores", "device_trust_policies", "security_policy_history"}
+    retired_columns = {
+        "devices": {"is_trusted"},
+        "risk_policies": {"allow_threshold", "deny_threshold"},
+    }
+    declared = {name: columns for name, columns in declared.items() if name not in retired_tables}
     assert mapped.keys() == declared.keys()
     for table_name, ddl_columns in declared.items():
-        assert mapped[table_name] == ddl_columns, f"Column mismatch in {table_name}"
+        expected = ddl_columns - retired_columns.get(table_name, set())
+        assert mapped[table_name] == expected, f"Column mismatch in {table_name}"

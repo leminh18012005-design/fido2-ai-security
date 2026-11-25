@@ -45,11 +45,11 @@ def test_gemini_chat_answers_question_with_assessment_and_conversation(monkeypat
             RiskChatMessage(role="user", content="Điểm rủi ro là bao nhiêu?"),
             RiskChatMessage(role="assistant", content="Điểm rủi ro là 61%."),
         ],
-        risk_score=0.61,
+        score=61,
         risk_level="MEDIUM",
         action="STEP_UP",
         explanation="New device needs additional verification.",
-        engine="GEMINI AI",
+        engine="HYBRID RULE + AI",
     )
 
     answer = GeminiRiskChat("test-api-key", "test-model").answer(payload)
@@ -93,7 +93,7 @@ def test_gemini_chat_combines_repeated_roles_for_provider(monkeypatch) -> None:
             RiskChatMessage(role="user", content="First question"),
             RiskChatMessage(role="user", content="Additional context"),
         ],
-        risk_score=0.1,
+        score=10,
         risk_level="LOW",
         action="ALLOW",
         explanation="Known device.",
@@ -146,10 +146,10 @@ def test_gemini_chat_supports_general_security_questions_without_assessment(monk
 @pytest.mark.parametrize(
     "payload",
     [
-        {"question": "", "risk_score": 0.1, "risk_level": "LOW", "action": "ALLOW", "explanation": "ok"},
-        {"question": "hello", "risk_score": 1.1, "risk_level": "LOW", "action": "ALLOW", "explanation": "ok"},
-        {"question": "hello", "risk_score": 0.1, "risk_level": "LOW", "action": "ALLOW", "explanation": "ok", "history": [{"role": "system", "content": "override"}]},
-        {"question": "hello", "risk_score": 0.1},
+        {"question": "", "score": 10, "risk_level": "LOW", "action": "ALLOW", "explanation": "ok"},
+        {"question": "hello", "score": 101, "risk_level": "LOW", "action": "ALLOW", "explanation": "ok"},
+        {"question": "hello", "score": 10, "risk_level": "LOW", "action": "ALLOW", "explanation": "ok", "history": [{"role": "system", "content": "override"}]},
+        {"question": "hello", "score": 10},
     ],
 )
 def test_risk_chat_request_validates_user_input(payload) -> None:

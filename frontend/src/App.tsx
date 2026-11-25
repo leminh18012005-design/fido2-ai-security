@@ -11,20 +11,33 @@ import i18n from './i18n'
 type RiskResult = {
   success: boolean
   authentication: 'verified'
-  risk_score: number
+  score: number
   risk_level: 'LOW' | 'MEDIUM' | 'HIGH'
   action: 'ALLOW' | 'STEP_UP' | 'BLOCK'
-  engine?: 'GEMINI AI'
+  engine?: 'HYBRID RULE + AI'
   explanation?: string
+  risk_v2?: { score: number; level: string; decision: string; ai_status: string; ai_points: number; ai_max_points: number; config_version: string; evaluated_at?: string; category_scores: Record<string, { score: number; max_score?: number; max?: number }>; factors: { rule_id: string; category: string; points: number; reason: string }[]; hard_block_reasons?: string[]; ai_reasoning?: string | null }
   session_id?: string
   access_token?: string
   step_up_required?: boolean
-  manual_review_pending?: boolean
   step_up_challenge_id?: string
   step_up_options?: PublicKeyCredentialRequestOptionsJSON
   role?: 'user' | 'admin'
   message: string
   requires_password_setup?: boolean
+}
+
+function localizedRiskFactorReason(ruleId: string, reason: string): string {
+  if (i18n.language !== 'vi') return reason
+  const descriptions: Record<string, string> = {
+    AUTH_001: 'Xác minh Passkey thành công.', AUTH_002: 'Chữ ký FIDO không hợp lệ; chặn đăng nhập.', AUTH_003: 'Thử thách FIDO hết hạn; chặn đăng nhập.', AUTH_004: 'Phát hiện phát lại thử thách; chặn đăng nhập.', AUTH_005: 'Không tìm thấy Passkey; chặn đăng nhập.', AUTH_006: 'Passkey đã bị thu hồi; chặn đăng nhập.', AUTH_007: 'Tài khoản bị khóa hoặc vô hiệu hóa.',
+    DEVICE_001: 'Thiết bị đã có lịch sử trong tài khoản.', DEVICE_002: 'Thiết bị chưa có trong lịch sử tài khoản.', DEVICE_003: 'Dấu hiệu thiết bị thay đổi nhẹ.', DEVICE_004: 'Dấu hiệu thiết bị thay đổi đáng kể.', DEVICE_005: 'Thiết bị có lịch sử lạm dụng đã xác nhận.', DEVICE_006: 'Thiết bị nằm trong danh sách chặn đã xác minh.',
+    NETWORK_001: 'Địa chỉ mạng từng được ghi nhận.', NETWORK_002: 'Địa chỉ mạng mới so với lịch sử thiết bị.', NETWORK_003: 'Nhà cung cấp tích hợp báo VPN hoặc proxy.', NETWORK_004: 'Nhà cung cấp tích hợp báo uy tín IP thấp.', NETWORK_005: 'Nguồn tình báo xác nhận IP nguy hiểm.', NETWORK_006: 'Tốc độ đăng nhập thất bại từ IP cao.',
+    LOCATION_001: 'Vị trí đã từng được ghi nhận.', LOCATION_002: 'Dữ liệu đã xác minh cho thấy vị trí mới.', LOCATION_003: 'Dữ liệu đã xác minh cho thấy quốc gia mới.', LOCATION_004: 'Lịch sử và thời gian xác minh di chuyển bất khả thi.',
+    BEHAVIOR_001: 'Hành vi đăng nhập bình thường.', BEHAVIOR_002: 'Tần suất đăng nhập khác thường.', BEHAVIOR_003: 'Có 3–5 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_004: 'Có 6–10 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_005: 'Có hơn 10 lần đăng nhập thất bại trong cửa sổ cấu hình.',
+    SESSION_001: 'Ngữ cảnh phiên bình thường.', SESSION_002: 'Ngữ cảnh phiên khác thường.', SESSION_003: 'Phát lại phiên đã được xác nhận; chặn.', SESSION_004: 'Sửa đổi token/phiên đã được xác nhận; chặn.', AI_ANOMALY: reason,
+  }
+  return descriptions[ruleId] ?? reason
 }
 
 function readLoginRiskData(): RiskResult | null {
@@ -34,7 +47,7 @@ function readLoginRiskData(): RiskResult | null {
     const value: unknown = JSON.parse(raw)
     if (!value || typeof value !== 'object') return null
     const risk = value as Partial<RiskResult>
-    if (typeof risk.risk_score !== 'number' || !Number.isFinite(risk.risk_score)) return null
+    if (typeof risk.score !== 'number' || !Number.isFinite(risk.score) || risk.score < 0 || risk.score > 100) return null
     if (!['LOW', 'MEDIUM', 'HIGH'].includes(String(risk.risk_level))) return null
     if (!['ALLOW', 'STEP_UP', 'BLOCK'].includes(String(risk.action))) return null
     return risk as RiskResult
@@ -42,6 +55,7 @@ function readLoginRiskData(): RiskResult | null {
 }
 
 function HeaderRiskBadge({ riskData }: { riskData: RiskResult | null }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -54,19 +68,28 @@ function HeaderRiskBadge({ riskData }: { riskData: RiskResult | null }) {
   }, [open])
   if (!riskData) return null
   const level = riskData.risk_level.toLowerCase()
-  const score = Math.round(Math.min(1, Math.max(0, riskData.risk_score)) * 100)
-  const action = riskData.action === 'ALLOW' ? 'Allowed' : riskData.action === 'STEP_UP' ? 'Step-up authentication' : 'Blocked'
+  const score = Math.round(Math.min(100, Math.max(0, riskData.score)))
+  const levelLabel = t(`pages.riskLevel_${level}`)
+  const action = riskData.action === 'ALLOW' ? t('pages.riskActionAllowed') : riskData.action === 'STEP_UP' ? t('pages.riskActionStepUp') : t('pages.riskActionBlocked')
   return <div className="header-risk-wrap" ref={rootRef}>
     <button type="button" className={`header-risk-badge ${level}`} aria-haspopup="dialog" aria-expanded={open} aria-controls="header-risk-popover" onClick={() => setOpen(value => !value)}>
-      <ShieldCheck size={14} aria-hidden="true" /><span>Risk {level}</span><strong>{score}</strong>
+      <ShieldCheck size={14} aria-hidden="true" /><span>{t('pages.riskBadge')} · {levelLabel}</span><strong>{score}</strong>
     </button>
-    {open && <section className={`header-risk-popover risk-panel ${level}`} id="header-risk-popover" role="dialog" aria-label="Login risk details">
-      <div className="risk-topline"><span>LOGIN RISK ASSESSMENT</span><span className="risk-level">{riskData.risk_level}</span></div>
-      <div className="risk-score-row"><div><b>{score}</b><span> / 100 risk score</span></div><span>{riskData.risk_level}</span></div>
-      <div className="risk-meter" role="meter" aria-label="Risk score" aria-valuemin={0} aria-valuemax={100} aria-valuenow={score}><span style={{ width: `${score}%` }} /></div>
-      <p><strong>Action:</strong> {action}</p>
+    {open && <section className={`header-risk-popover risk-panel ${level}`} id="header-risk-popover" role="dialog" aria-label={t('pages.loginRiskAssessment')}>
+      <div className="risk-topline"><span>{t('pages.loginRiskAssessment')}</span><span className="risk-level">{levelLabel}</span></div>
+      <div className="risk-score-row"><div><b>{score}</b><span>{t('pages.riskScoreOutOf100')}</span></div><span>{levelLabel}</span></div>
+      <div className="risk-meter" role="meter" aria-label={t('pages.riskMeterLabel')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={score}><span style={{ width: `${score}%` }} /></div>
+      <p><strong>{t('pages.riskActionLabel')}:</strong> {action}</p>
       {riskData.explanation && <p>{riskData.explanation}</p>}
       <p className="header-risk-engine">{riskData.engine ?? 'GEMINI AI'}</p>
+      {riskData.risk_v2 && <section className="risk-v2-breakdown" aria-label={t('pages.riskV2Breakdown')}>
+        <h3>{t('pages.riskV2Breakdown')}</h3>
+        <div className="risk-v2-ai-row"><span>{t('pages.riskV2AiStatus')}</span><strong>{t(`pages.riskAiStatus_${riskData.risk_v2.ai_status}`)}</strong><span>{t('pages.riskV2AiPoints')}</span><strong>{riskData.risk_v2.ai_points}/{riskData.risk_v2.ai_max_points}</strong></div>
+        <div className="risk-v2-category-list">{Object.entries(riskData.risk_v2.category_scores).map(([category, value]) => <div key={category}><span>{t(`pages.riskCategory_${category.toUpperCase()}`)}</span><strong>{value.score}/{value.max_score ?? value.max ?? 0}</strong></div>)}</div>
+        {riskData.risk_v2.factors.some((factor) => factor.points > 0 || factor.rule_id.startsWith('AUTH_')) && <div className="risk-v2-factors"><h4>{t('pages.riskV2TriggeredRules')}</h4>{riskData.risk_v2.factors.filter((factor) => factor.points > 0 || factor.rule_id.startsWith('AUTH_')).map((factor) => <div key={factor.rule_id}><strong>{factor.rule_id} · +{factor.points}</strong><span>{localizedRiskFactorReason(factor.rule_id, factor.reason)}</span></div>)}</div>}
+        {!!riskData.risk_v2.hard_block_reasons?.length && <p className="risk-v2-hard-block">{t('pages.riskV2HardBlock')}: {riskData.risk_v2.hard_block_reasons.join('; ')}</p>}
+        <p className="risk-v2-version">{t('pages.riskV2Version')}: {riskData.risk_v2.config_version} · {t('pages.riskV2FinalDecision')}: {riskData.risk_v2.decision}{riskData.risk_v2.evaluated_at ? ` · ${new Date(riskData.risk_v2.evaluated_at).toLocaleString()}` : ''}</p>
+      </section>}
     </section>}
   </div>
 }
@@ -103,25 +126,27 @@ export function AnalyticsCharts({ title, data, demo, loading, error, onRetry }: 
 }
 
 type RiskChatContext = {
-  risk_score: number
+  score: number
   risk_level: 'LOW' | 'MEDIUM' | 'HIGH'
   action: 'ALLOW' | 'STEP_UP' | 'BLOCK'
   explanation: string
-  engine: 'GEMINI AI'
+  engine: 'HYBRID RULE + AI'
 }
 
-function toRiskChatContext(result: RiskChatContext | (Pick<RiskResult, 'risk_score' | 'risk_level' | 'action'> & Partial<Pick<RiskResult, 'explanation' | 'message' | 'engine'>>)): RiskChatContext {
+function toRiskChatContext(result: RiskChatContext | (Pick<RiskResult, 'score' | 'risk_level' | 'action'> & Partial<Pick<RiskResult, 'explanation' | 'message' | 'engine'>>)): RiskChatContext {
   return {
-    risk_score: result.risk_score,
+    score: result.score,
     risk_level: result.risk_level,
     action: result.action,
     explanation: result.explanation ?? ('message' in result ? result.message : undefined) ?? 'Risk assessment completed.',
-    engine: result.engine ?? 'GEMINI AI',
+    engine: 'HYBRID RULE + AI',
   }
 }
 
 function errorMessage(error: unknown): string {
   const messages: Record<string, string> = {
+    CURRENT_PASSWORD_INVALID: i18n.t('pages.passwordCurrentInvalid'),
+    NEW_PASSWORD_MUST_DIFFER: i18n.t('pages.passwordSame'),
     ACCOUNT_MIGRATION_REQUIRED: 'Cần áp dụng migration tài khoản trước khi dùng chức năng này.',
     GOOGLE_LOGIN_NOT_CONFIGURED: 'Đăng nhập Google chưa được cấu hình trên máy chủ.',
     GOOGLE_AUTHENTICATION_FAILED: 'Không thể xác thực với Google. Hãy thử lại.',
@@ -485,13 +510,14 @@ function Application() {
       }
 
       // Xử lý kết quả từ AI (nếu có)
-      if (data.risk_score !== undefined && data.risk_level) {
+      if (data.score !== undefined && data.risk_level) {
         sessionStorage.setItem('login_risk_data', JSON.stringify({
-          risk_score: data.risk_score,
+          score: data.score,
           risk_level: data.risk_level,
           action: data.action,
           explanation: data.explanation,
-          engine: data.engine ?? 'GEMINI AI'
+          engine: data.engine ?? 'HYBRID RULE + AI',
+          risk_v2: data.risk_v2
         }))
       }
 
@@ -635,15 +661,15 @@ function Application() {
               }
             }}>
               <div className="risk-topline"><span>RISK ASSESSMENT</span><span className="risk-level">{result.risk_level}</span></div>
-              <div className="risk-score-row"><strong>{Math.round(result.risk_score * 100)}<small>%</small></strong><div><span>Decision</span><b>{result.action}</b></div></div>
-              <div className="risk-meter"><span style={{ width: `${result.risk_score * 100}%` }} /></div><p>{result.engine ?? 'GEMINI AI'} · {result.explanation ?? result.message}</p>
-              {result.action === 'STEP_UP' && result.manual_review_pending && <div className="otp-box"><b>Administrator review required</b><p>Sign-in is paused. An administrator can approve this device; then retry Passkey login.</p></div>}
+              <div className="risk-score-row"><strong>{Math.round(result.score)}<small>/100</small></strong><div><span>Decision</span><b>{result.action}</b></div></div>
+              <div className="risk-meter"><span style={{ width: `${result.score}%` }} /></div><p>{result.engine ?? 'HYBRID RULE + AI'} · {result.explanation ?? result.message}</p>
               {result.action === 'STEP_UP' && result.step_up_challenge_id && result.step_up_options && <div className="otp-box"><b>Second Passkey verification required</b><p>Complete another user-verified Passkey assertion to create this session.</p><button className="primary-button compact" onClick={() => void verifyPasskeyStepUp()} disabled={busy}>{busy ? 'Verifying…' : 'Verify with Passkey'}</button></div>}
               {(result.session_id || activeSession) && <div className="session-note"><span className="session-dot" /> Session active · {(result.session_id ?? activeSession).slice(0, 8)}…</div>}
               <span className="risk-click-hint">{loginRiskDetailsOpen ? 'Click to hide details' : 'Click to view statistics and open chat'} ↘</span>
               {loginRiskDetailsOpen && <div className="login-risk-details">
                 <div className="assessment-stats">
-                  <div><span>Risk score</span><strong>{Math.round(result.risk_score * 100)}%</strong></div>
+                  <div><span>Risk Engine V2 score</span><strong>{Math.round(result.score)} / 100</strong></div>
+                  {result.risk_v2 && <div><span>Gemini contribution</span><strong>{result.risk_v2.ai_points}/{result.risk_v2.ai_max_points}</strong></div>}
                   <div><span>Risk level</span><strong>{result.risk_level}</strong></div>
                   <div><span>Decision</span><strong>{result.action}</strong></div>
                   <div><span>Risk engine</span><strong>{result.engine ?? riskEngine}</strong></div>
@@ -700,21 +726,22 @@ function AdminSetupPanel({ onBack }: { onBack: () => void }) {
 }
 
 function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPasswordSetupComplete }: { path: string; onNavigate: (path: string) => void; onSignOut: () => Promise<void>; requiresPasswordSetup: boolean; onPasswordSetupComplete: () => void }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [data, setData] = useState<Record<string, unknown>[]>([])
   const [summary, setSummary] = useState<Record<string, unknown> | null>(null)
   const [profile, setProfile] = useState<Record<string, unknown> | null>(null)
   const [history, setHistory] = useState<Record<string, unknown>[]>([])
-  const [message, setMessage] = useState('Loading your security data...')
+  const [message, setMessage] = useState(t('common.loading'))
   const [busy, setBusy] = useState(false)
   const [reload, setReload] = useState(0)
   const [securityOverview, setSecurityOverview] = useState<Record<string, any> | null>(null)
+  const [securityMethodology, setSecurityMethodology] = useState<Record<string, any> | null>(null)
   const [lockdownTarget, setLockdownTarget] = useState<{ id?: string; name?: string } | null>(null)
 
   useEffect(() => {
     let alive = true
     async function load() {
-      setMessage('Loading your security data...')
+      setMessage(t('common.loading'))
       try {
         const profileResponse = await api.get(path === '/profile' ? '/profile' : '/auth/me')
         if (alive) setProfile(profileResponse.data)
@@ -731,12 +758,8 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
           const response = await api.get('/sessions')
           if (alive) { setData(response.data); setMessage(`${response.data.filter((item: Record<string, unknown>) => item.active).length} active session(s).`) }
         } else if (path === '/security-center') {
-          const response = await api.get('/security/overview')
-          const devices = await Promise.all(response.data.devices.map(async (device: Record<string, any>) => {
-            const historyResponse = await api.get(`/security/devices/${String(device.id)}/trust-history`)
-            return { ...device, trustHistory: historyResponse.data.items }
-          }))
-          if (alive) { setSecurityOverview({ ...response.data, devices }); setMessage('Live device trust and security signals from your account.') }
+          const [response, methodology] = await Promise.all([api.get('/security/overview'), api.get('/security/scoring-methodology')])
+          if (alive) { setSecurityOverview(response.data); setSecurityMethodology(methodology.data); setMessage(t('pages.securitySignalsLoaded')) }
         } else {
           const [historyResponse, alertResponse] = await Promise.all([api.get('/security/login-history'), api.get('/security/alerts')])
           if (alive) { setHistory(historyResponse.data); setData(alertResponse.data); setMessage('Recent sign-ins and security alerts.') }
@@ -747,7 +770,7 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
     }
     void load()
     return () => { alive = false }
-  }, [path, reload])
+  }, [path, reload, i18n.language])
 
   async function addPasskey() {
     setBusy(true)
@@ -771,30 +794,126 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
   const navItems = [['/dashboard', t('nav.dashboard')], ['/security-center', t('nav.securityCenter')], ['/profile', t('nav.profile')], ['/passkeys', t('nav.passkeys')], ['/devices', t('nav.devices')], ['/sessions', t('nav.sessions')], ['/security', t('nav.security')]] as const
 
   return <div className="app-shell console-shell">
-    <header className="topbar"><a className="brand" href="/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><HeaderRiskBadge riskData={readLoginRiskData()} /><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> GEMINI AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
+    <header className="topbar"><a className="brand" href="/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><HeaderRiskBadge riskData={readLoginRiskData()} /><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> GEMINI AI</span><button className="quiet-button" onClick={() => void onSignOut()}>{t('common.signOut')}</button></div></header>
     <div className="console-layout"><aside className="console-nav"><div className="section-kicker">{t('pages.account')}</div>{navItems.map(([href, label]) => <button key={href} disabled={requiresPasswordSetup && href !== '/profile'} className={path === href || (href === '/security' && path === '/alerts') ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}</aside>
-      <main className="console-content"><div className="console-heading"><div><div className="section-kicker">{t('pages.console')}</div><h1>{title[path] ?? t('pages.accountDetails')}</h1><p>{profile ? `${t('pages.signedIn')} ${String(profile.display_name)} · ${String(profile.role)}` : t('pages.protections')}</p></div>{path === '/security-center' && <button className="danger-button" onClick={() => setLockdownTarget({ name: 'Entire account' })}>Emergency lockdown</button>}{path === '/passkeys' && <button className="primary-button compact" onClick={() => void addPasskey()} disabled={busy}>{t('pages.addPasskey')}</button>}{path === '/sessions' && <button className="danger-button" onClick={() => void doAction(() => api.post('/sessions/logout-all'), t('pages.logoutAll'))} disabled={busy}>{t('pages.logoutAll')}</button>}</div>
-        {requiresPasswordSetup && <div className="password-required-banner" role="alert"><strong>Tài khoản của bạn chưa có mật khẩu!</strong><span>Hãy thiết lập mật khẩu để tiếp tục sử dụng các tính năng.</span><button onClick={() => onNavigate('/profile')}>Thiết lập ngay</button></div>}
+      <main className="console-content"><div className="console-heading"><div><div className="section-kicker">{t('pages.console')}</div><h1>{title[path] ?? t('pages.accountDetails')}</h1><p>{profile ? `${t('pages.signedIn')} ${String(profile.display_name)} · ${profile.role === 'admin' ? t('nav.admin') : t('pages.userRoleLabel')}` : t('pages.protections')}</p></div>{path === '/security-center' && <button className="danger-button" onClick={() => setLockdownTarget({ name: t('pages.entireAccount') })}>{t('pages.emergencyLockdown')}</button>}{path === '/passkeys' && <button className="primary-button compact" onClick={() => void addPasskey()} disabled={busy}>{t('pages.addPasskey')}</button>}{path === '/sessions' && <button className="danger-button" onClick={() => void doAction(() => api.post('/sessions/logout-all'), t('pages.logoutAll'))} disabled={busy}>{t('pages.logoutAll')}</button>}</div>
+        {requiresPasswordSetup && <div className="password-required-banner" role="alert"><strong>{t('pages.passwordRequired')}</strong><span>{t('pages.passwordRequiredCopy')}</span><button onClick={() => onNavigate('/profile')}>{t('pages.setupNow')}</button></div>}
         <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
         {path === '/dashboard' && summary && <><div className="metric-grid">{[['Passkeys', summary.passkeys], ['Devices', summary.devices], ['Active sessions', summary.active_sessions], ['Unread alerts', summary.unread_alerts]].map(([label, value]) => <div className="metric-card" key={String(label)}><span className="metric-label"><MetricIcon label={String(label)} user />{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}</div><section className="data-card"><div className="data-card-heading">Account details</div><div className="profile-row"><span>Username</span><b>{String(profile?.username ?? '')}</b></div><div className="profile-row"><span>Email</span><b>{String(profile?.email ?? '')}</b></div><div className="profile-row"><span>Account status</span><b>{String(profile?.status ?? '')}</b></div><div className="profile-row"><span>Last successful login</span><b>{String(summary.last_successful_login ?? 'No successful login recorded')}</b></div></section></>}
         {path === '/profile' && profile && <ProfileEditor profile={profile} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={onPasswordSetupComplete} />}
         {path === '/passkeys' && <DataTable rows={data} columns={['nickname', 'device', 'attachment', 'device_type', 'status', 'created_at', 'last_used_at']} renderActions={(row) => <><button className="table-action" onClick={() => { const nickname = window.prompt('New passkey name', String(row.nickname ?? 'Passkey')); if (nickname) void doAction(() => api.patch(`/auth/passkeys/${String(row.id)}`, { nickname }), 'Passkey name updated.') }}>Rename</button><button className="table-action danger-text" disabled={row.status !== 'active'} onClick={() => void doAction(() => api.delete(`/auth/passkeys/${String(row.id)}`), 'Passkey revoked.')}>Revoke</button></>} />}
-        {path === '/security-center' && securityOverview && <><div className="metric-grid"><div className="metric-card"><span>Recognized devices</span><strong>{securityOverview.devices.length}</strong></div><div className="metric-card"><span>Active sessions</span><strong>{securityOverview.active_sessions}</strong></div><div className="metric-card"><span>Suspicious devices</span><strong>{securityOverview.devices.filter((device: Record<string, any>) => device.lifecycle.suspicious).length}</strong></div><div className="metric-card"><span>Inactive devices</span><strong>{securityOverview.devices.filter((device: Record<string, any>) => device.lifecycle.inactive).length}</strong></div></div><div className="security-device-grid">{securityOverview.devices.map((device: Record<string, any>) => <section className="data-card" key={String(device.id)}><div className="data-card-heading">{device.name || 'Recognized device'} <span className={`risk-level ${device.lifecycle.state}`}>{device.lifecycle.state}</span> <span className={`risk-level ${device.trust.level}`}>{device.trust.level} trust</span></div>{device.lifecycle.recommendation && <p className="lifecycle-recommendation">{device.lifecycle.recommendation}</p>}<div className="profile-row"><span>OS / browser</span><b>{device.os || 'Unknown'} · {device.browser || 'Unknown'}</b></div><div className="profile-row"><span>Identity basis</span><b>{device.identity_method}</b></div><div className="profile-row"><span>Last seen</span><b>{device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '—'}</b></div><div className="profile-row"><span>Device trust score</span><b>{device.trust.score} / 100 · {Math.round(device.trust.confidence * 100)}% confidence</b></div><div className="trust-meter"><span style={{ width: `${device.trust.score}%` }} /></div><div className="data-card-heading">Score history</div>{device.trustHistory.length ? <svg className="trust-chart" role="img" aria-label="Device trust score history" viewBox="0 0 300 70" preserveAspectRatio="none"><polyline points={device.trustHistory.map((item: Record<string, any>, index: number) => `${device.trustHistory.length < 2 ? 150 : 8 + index * 284 / (device.trustHistory.length - 1)},${64 - item.score * .58}`).join(' ')} /></svg> : <p className="empty-state">No saved score snapshots yet. A snapshot is recorded after verified Passkey logins.</p>}<ul className="trust-factors">{Object.entries(device.trust.factors).map(([key, value]: [string, any]) => <li key={key}><span>{key.replaceAll('_', ' ')}</span><span>{value.explanation}</span></li>)}</ul><div className="security-action-row"><button className="table-action" onClick={() => { const name = window.prompt('Device name', device.name || 'My device'); if (name?.trim()) void doAction(() => api.patch(`/security/devices/${String(device.id)}`, { device_name: name.trim() }), 'Device renamed.') }}>Rename device</button><button className="table-action danger-text" onClick={() => setLockdownTarget({ id: device.id, name: device.name || 'Selected device' })}>Emergency lockdown</button></div></section>)}</div>{lockdownTarget && <LockdownModal device={lockdownTarget} onClose={() => setLockdownTarget(null)} onComplete={(reauth) => { setLockdownTarget(null); if (reauth) { sessionStorage.removeItem('session_token'); sessionStorage.removeItem('session_id'); window.location.href = '/login' } else setReload(value => value + 1) }} />}</>}
+        {path === '/security-center' && securityOverview && <>
+          <div className="metric-grid security-metrics">
+            <div className="metric-card"><span>{t('pages.recognizedDevices')}</span><strong>{securityOverview.devices.length}</strong></div>
+            <div className="metric-card"><span>{t('pages.activeSessionsMetric')}</span><strong>{securityOverview.active_sessions}</strong></div>
+            <div className="metric-card"><span>{t('pages.suspiciousDevices')}</span><strong>{securityOverview.flagged_devices}</strong></div>
+            <div className="metric-card"><span>{t('pages.riskAssessmentCount')}</span><strong>{securityOverview.risk_assessment_count}</strong></div>
+          </div>
+          <section className="data-card user-risk-engine-card">
+            <div className="user-risk-engine-heading"><div><div className="data-card-heading">{t('pages.securityRiskEngineTitle')}</div><p>{t('pages.securityRiskEngineCopy')}</p></div><span className="risk-engine-version-badge">{securityMethodology?.risk_engine_v2_config?.version ?? 'risk-v2'}</span></div>
+            {(() => {
+              const assessment = securityOverview.recent_risk_assessments?.find((item: Record<string, any>) => item.risk_v2)
+              const v2 = assessment?.risk_v2
+              const score = typeof assessment?.score === 'number' ? Math.round(assessment.score) : null
+              const thresholds = securityMethodology?.risk_engine_v2_config?.thresholds ?? { allow_max: 19, monitor_max: 39, step_up_max: 69 }
+              const caps = securityMethodology?.risk_engine_v2_config?.category_caps ?? { AUTHENTICATION: 20, DEVICE: 20, NETWORK: 20, LOCATION: 15, BEHAVIOR: 15, SESSION: 5, AI_ANOMALY: 5 }
+              return <>
+                {assessment && score !== null ? <div className="user-risk-latest">
+                  <div className={`user-risk-score-panel risk-${String(assessment.level ?? 'low').toLowerCase()}`}><span>{t('pages.securityLatestScore')}</span><strong>{score}<small> / 100</small></strong><div className="user-risk-meter"><span style={{ width: `${Math.max(0, Math.min(100, score))}%` }} /></div><b>{t(`pages.riskLevel_${String(assessment.level ?? 'low').toLowerCase()}`)} · {t(`pages.riskDecision_${String(assessment.decision ?? 'ALLOW').toUpperCase()}`)}</b><small>{new Intl.DateTimeFormat(i18n.resolvedLanguage?.startsWith('vi') ? 'vi-VN' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(assessment.created_at))}</small></div>
+                  <div className="user-risk-detail">
+                    <>
+                      <div className="risk-v2-ai-row"><span>{t('pages.securityGeminiContribution')}</span><strong>{v2.ai_points}/{v2.ai_max_points} {t('pages.securityPoints')}</strong><span>{t('pages.riskV2AiStatus')}</span><strong>{t(`pages.riskAiStatus_${v2.ai_status}`)}</strong></div>
+                      <div className="security-risk-categories">{Object.entries(v2.category_scores ?? {}).map(([category, raw]: [string, any]) => <div key={category}><span>{t(`pages.riskCategory_${category.toUpperCase()}`)}</span><b>{raw.score}/{raw.max_score ?? raw.max ?? caps[category.toUpperCase()] ?? 0}</b></div>)}</div>
+                      {v2.ai_reasoning && <p className="security-ai-reasoning"><strong>{t('pages.securityGeminiExplanation')}:</strong> {v2.ai_reasoning}</p>}
+                      {!!Object.keys(v2.signals ?? {}).length && <div className="security-risk-observed"><h3>{t('pages.securityObservedSignals')}</h3><div>{Object.entries(v2.signals).map(([key, value]: [string, any]) => {
+                        const labelKey = `pages.securitySignal_${key}`
+                        let shown = String(value)
+                        if (typeof value === 'boolean') shown = t(value ? 'pages.securitySignalYes' : 'pages.securitySignalNo')
+                        else if (key === 'login_hour_utc') shown = `${String(value).padStart(2, '0')}:00 UTC`
+                        else if (key === 'challenge_duration_seconds') shown = `${value} ${t('pages.securitySeconds')}`
+                        return <div key={key}><span>{t(labelKey, { defaultValue: key.replaceAll('_', ' ') })}</span><b>{shown}</b></div>
+                      })}</div></div>}
+                      {!!v2.factors?.length && <div className="risk-v2-factors"><h4>{t('pages.riskV2TriggeredRules')}</h4>{v2.factors.filter((factor: Record<string, any>) => factor.points > 0 || factor.hard_block).map((factor: Record<string, any>, index: number) => <div key={`${factor.rule_id}-${index}`}><strong>{factor.rule_id} · +{factor.points} {t('pages.securityPoints')}{factor.hard_block ? ` · ${t('pages.securityHardBlockLabel')}` : ''}</strong><span>{localizedRiskFactorReason(factor.rule_id, factor.reason)}</span></div>)}</div>}
+                      <p className="risk-v2-version">{t('pages.riskV2Version')}: {assessment.config_version}</p>
+                    </>
+                  </div>
+                </div> : <div className="security-risk-empty">{t('pages.securityNoAssessment')}</div>}
+                <div className="security-risk-method"><h3>{t('pages.securityScoringRules')}</h3><p>{t('pages.securityScoringRulesCopy')}</p><div className="security-risk-thresholds"><div><b>0–{thresholds.allow_max}</b><span>{t('pages.securityAllowBand')}</span></div><div><b>{Number(thresholds.allow_max) + 1}–{thresholds.monitor_max}</b><span>{t('pages.securityMonitorBand')}</span></div><div><b>{Number(thresholds.monitor_max) + 1}–{thresholds.step_up_max}</b><span>{t('pages.securityStepUpBand')}</span></div><div><b>{Number(thresholds.step_up_max) + 1}–100</b><span>{t('pages.securityBlockBand')}</span></div></div><div className="security-risk-caps">{Object.entries(caps).map(([category, cap]) => <div key={category}><span>{t(`pages.riskCategory_${category.toUpperCase()}`)}</span><b>{t('pages.securityUpTo')} {String(cap)}</b></div>)}</div></div>
+              </>
+            })()}
+            {securityOverview.recent_risk_assessments?.filter((item: Record<string, any>) => item.risk_v2 && item.id !== securityOverview.recent_risk_assessments?.find((entry: Record<string, any>) => entry.risk_v2)?.id).length > 0 && <div className="security-risk-history"><h3>{t('pages.securityRecentAssessments')}</h3>{securityOverview.recent_risk_assessments.filter((item: Record<string, any>) => item.risk_v2 && item.id !== securityOverview.recent_risk_assessments?.find((entry: Record<string, any>) => entry.risk_v2)?.id).slice(0, 5).map((item: Record<string, any>) => <div key={String(item.id)}><span>{new Intl.DateTimeFormat(i18n.resolvedLanguage?.startsWith('vi') ? 'vi-VN' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.created_at))}</span><b>{Math.round(item.score)} / 100</b><span>{t(`pages.riskLevel_${String(item.level).toLowerCase()}`)}</span><strong>{t(`pages.riskDecision_${String(item.decision).toUpperCase()}`)}</strong></div>)}</div>}
+          </section>
+          {securityOverview.devices.length === 0 ? <section className="data-card empty-state">{t('pages.noDevices')}</section> : <div className="security-device-grid">{securityOverview.devices.map((device: Record<string, any>) => {
+            const latest = device.last_risk
+            const statusKey = device.inactive ? 'lifecycle_inactive' : device.needs_review ? 'lifecycle_suspicious' : 'lifecycle_active'
+            const dateLocale = i18n.resolvedLanguage?.startsWith('vi') ? 'vi-VN' : 'en-US'
+            const lastSeen = device.last_seen_at ? new Intl.DateTimeFormat(dateLocale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(device.last_seen_at)) : '—'
+            return <section className="data-card security-device-card" key={String(device.id)}>
+              <div className="security-device-heading"><div><h2>{device.name || t('pages.deviceFallback')}</h2><div className="security-device-badges"><span className={`security-state-badge lifecycle-${statusKey.replace('lifecycle_', '')}`}>{t(`pages.${statusKey}`)}</span>{latest && <span className={`security-state-badge risk-${String(latest.level).toLowerCase()}`}>{t(`pages.riskLevel_${String(latest.level).toLowerCase()}`)} · {latest.score}/100</span>}</div></div></div>
+              {device.inactive && <p className="lifecycle-recommendation">{t('pages.inactiveRecommendation')}</p>}
+              <div className="security-device-meta"><div><span>{t('pages.osBrowser')}</span><strong>{[device.os, device.browser].filter(Boolean).join(' · ') || '—'}</strong></div><div><span>{t('pages.deviceRecognition')}</span><strong>{t(device.recognized ? 'pages.deviceRecognized' : 'pages.deviceNotRecognized')}</strong></div><div><span>{t('pages.lastSeen')}</span><strong>{lastSeen}</strong></div><div><span>{t('pages.deviceLoginCount')}</span><strong>{device.login_count}</strong></div></div>
+              {latest ? <section className="security-device-risk-history-section"><h3>{t('pages.deviceRiskHistory')}</h3><div className="security-device-risk-history">{device.risk_history.slice(0, 5).map((item: Record<string, any>) => <div key={String(item.id)}><span>{new Intl.DateTimeFormat(dateLocale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.created_at))}</span><strong>{item.score}/100 · {t(`pages.riskDecision_${String(item.decision).toUpperCase()}`)}</strong></div>)}</div></section> : <p className="empty-state">{t('pages.deviceNoRiskYet')}</p>}
+              <div className="security-action-row"><button className="table-action" onClick={() => { const name = window.prompt(t('pages.deviceNamePrompt'), device.name || t('pages.deviceFallback')); if (name?.trim()) void doAction(() => api.patch(`/security/devices/${String(device.id)}`, { device_name: name.trim() }), t('pages.deviceRenamed')) }}>{t('pages.renameDevice')}</button><button className="table-action danger-text" onClick={() => setLockdownTarget({ id: device.id, name: device.name || t('pages.deviceFallback') })}>{t('pages.emergencyLockdown')}</button></div>
+            </section>
+          })}</div>}
+          {lockdownTarget && <LockdownModal device={lockdownTarget} onClose={() => setLockdownTarget(null)} onComplete={(reauth) => { setLockdownTarget(null); if (reauth) { sessionStorage.removeItem('session_token'); sessionStorage.removeItem('session_id'); window.location.href = '/login' } else setReload(value => value + 1) }} />}
+        </>}
         {path === '/sessions' && <DataTable rows={data} columns={['ip_address', 'user_agent', 'risk_level', 'step_up_completed', 'created_at', 'last_active_at', 'expires_at', 'active', 'current']} renderActions={(row) => <button className="table-action danger-text" disabled={!row.active} onClick={() => void doAction(() => api.delete(`/sessions/${String(row.id)}`), 'Session revoked.')}>Revoke</button>} />}
-        {(path === '/security' || path === '/alerts') && <><section className="data-card"><div className="data-card-heading">Login history</div><DataTable rows={history} columns={['created_at', 'ip_address', 'city', 'method', 'status', 'risk_level', 'decision', 'is_simulated']} userLoginHistory /></section><section className="data-card"><div className="data-card-heading">Security alerts</div><DataTable rows={data} columns={['type', 'severity', 'message', 'created_at', 'is_read']} renderActions={(row) => row.is_read ? null : <button className="table-action" onClick={() => void doAction(() => api.patch(`/security/alerts/${String(row.id)}/read`), 'Alert marked as read.')}>Mark read</button>} /></section></>}
+        {(path === '/security' || path === '/alerts') && <><section className="data-card"><div className="data-card-heading">Login history</div><DataTable rows={history} columns={['created_at', 'ip_address', 'city', 'method', 'status', 'score', 'risk_level', 'decision', 'is_simulated']} userLoginHistory /></section><section className="data-card"><div className="data-card-heading">Security alerts</div><DataTable rows={data} columns={['type', 'severity', 'message', 'created_at', 'is_read']} renderActions={(row) => row.is_read ? null : <button className="table-action" onClick={() => void doAction(() => api.patch(`/security/alerts/${String(row.id)}/read`), 'Alert marked as read.')}>Mark read</button>} /></section></>}
       </main></div>
-    <footer className="footer"><span>ACCOUNT SECURITY · PUBLIC KEYS ONLY</span><span>SESSION STATUS IS VERIFIED BY THE API</span></footer>
+    <footer className="footer"><span>{t('pages.footerPrivacy')}</span><span>{t('pages.footerSession')}</span></footer>
   </div>
 }
 
-function DeviceTrustPolicyForm({ policy, busy, onSave }: { policy: Record<string, any>; busy: boolean; onSave: (changes: Record<string, unknown>) => void }) {
-  const [form, setForm] = useState(() => ({ name: String(policy.name ?? ''), min_device_trust_score: String(policy.min_device_trust_score ?? 40), low_trust_action: String(policy.low_trust_action ?? 'step_up'), high_login_risk_threshold: String(policy.high_login_risk_threshold ?? 0.7), high_risk_action: String(policy.high_risk_action ?? 'block'), inactive_after_days: String(policy.inactive_after_days ?? 30), suspicious_drop_points: String(policy.suspicious_drop_points ?? 20), is_active: Boolean(policy.is_active) }))
-  useEffect(() => setForm({ name: String(policy.name ?? ''), min_device_trust_score: String(policy.min_device_trust_score ?? 40), low_trust_action: String(policy.low_trust_action ?? 'step_up'), high_login_risk_threshold: String(policy.high_login_risk_threshold ?? 0.7), high_risk_action: String(policy.high_risk_action ?? 'block'), inactive_after_days: String(policy.inactive_after_days ?? 30), suspicious_drop_points: String(policy.suspicious_drop_points ?? 20), is_active: Boolean(policy.is_active) }), [policy])
-  const change = (key: string, value: string | boolean) => setForm(current => ({ ...current, [key]: value }))
-  return <section className="data-card policy-editor"><div className="data-card-heading">Adaptive response rules · {form.is_active ? 'Active' : 'Inactive'}</div><p>Gemini provides the login risk score; these server enforced policy rules choose the security response.</p><form className="policy-form" onSubmit={(event) => { event.preventDefault(); onSave({ name: form.name, min_device_trust_score: Number(form.min_device_trust_score), low_trust_action: form.low_trust_action, high_login_risk_threshold: Number(form.high_login_risk_threshold), high_risk_action: form.high_risk_action, inactive_after_days: Number(form.inactive_after_days), suspicious_drop_points: Number(form.suspicious_drop_points), is_active: form.is_active }) }}><label>Policy name<input value={form.name} minLength={3} maxLength={100} onChange={event => change('name', event.target.value)} required /></label><label>Minimum device trust score<input type="number" min="0" max="100" value={form.min_device_trust_score} onChange={event => change('min_device_trust_score', event.target.value)} /></label><label>Action below trust threshold<select value={form.low_trust_action} onChange={event => change('low_trust_action', event.target.value)}><option value="step_up">Require a second Passkey assertion</option><option value="revoke_sessions">Revoke device sessions and block</option></select></label><label>High login risk threshold (0–1)<input type="number" min="0" max="1" step="0.01" value={form.high_login_risk_threshold} onChange={event => change('high_login_risk_threshold', event.target.value)} /></label><label>High risk action<select value={form.high_risk_action} onChange={event => change('high_risk_action', event.target.value)}><option value="block">Block login</option><option value="step_up">Require a second Passkey assertion</option><option value="revoke_sessions">Revoke device sessions and block</option></select></label><label>Inactive after (days)<input type="number" min="1" max="3650" value={form.inactive_after_days} onChange={event => change('inactive_after_days', event.target.value)} /></label><label>Suspicious trust drop (points)<input type="number" min="1" max="100" value={form.suspicious_drop_points} onChange={event => change('suspicious_drop_points', event.target.value)} /></label><label className="policy-active"><input type="checkbox" checked={form.is_active} onChange={event => change('is_active', event.target.checked)} /> Active policy</label><button className="primary-button compact" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save policy'}</button></form></section>
+function RiskEngineV2PolicyForm({ policy, busy, onSave }: { policy: Record<string, any>; busy: boolean; onSave: (config: Record<string, unknown>) => void }) {
+  const { t } = useTranslation()
+  const base = policy.risk_engine_v2_config ?? {}
+  const catalog = policy.risk_engine_v2_rule_catalog ?? {}
+  const [form, setForm] = useState<Record<string, any>>(base)
+  useEffect(() => { setForm(policy.risk_engine_v2_config ?? {}) }, [policy])
+  if (!form.rules || !form.category_caps || !form.thresholds) return null
+  const updateRule = (id: string, field: 'enabled' | 'points', value: boolean | number) => setForm((current) => ({ ...current, rules: { ...current.rules, [id]: { ...current.rules[id], [field]: value } } }))
+  const updateMap = (section: 'category_caps' | 'thresholds', key: string, value: number) => setForm((current) => ({ ...current, [section]: { ...current[section], [key]: value } }))
+  const thresholdsValid = Number(form.thresholds.allow_max) < Number(form.thresholds.monitor_max) && Number(form.thresholds.monitor_max) < Number(form.thresholds.step_up_max) && Number(form.thresholds.step_up_max) < 100
+  const rules = Object.entries(form.rules) as [string, { enabled: boolean; points: number }][]
+  const ruleDescription = (id: string, english: string) => {
+    if (i18n.language !== 'vi') return english
+    const vi: Record<string, string> = {
+      AUTH_001: 'Xác minh Passkey thành công.', AUTH_002: 'Chữ ký FIDO không hợp lệ; chặn đăng nhập.', AUTH_003: 'Thử thách FIDO hết hạn; chặn đăng nhập.', AUTH_004: 'Phát hiện phát lại thử thách; chặn đăng nhập.', AUTH_005: 'Không tìm thấy thông tin Passkey; chặn đăng nhập.', AUTH_006: 'Passkey đã bị thu hồi; chặn đăng nhập.', AUTH_007: 'Tài khoản bị khóa hoặc vô hiệu hóa.',
+      DEVICE_001: 'Thiết bị đã có lịch sử trong tài khoản.', DEVICE_002: 'Thiết bị chưa có trong lịch sử tài khoản.', DEVICE_003: 'Dấu hiệu thiết bị thay đổi nhẹ.', DEVICE_004: 'Dấu hiệu thiết bị thay đổi đáng kể.', DEVICE_005: 'Có dữ liệu xác nhận thiết bị từng bị lạm dụng.', DEVICE_006: 'Thiết bị nằm trong danh sách chặn đã xác minh.',
+      NETWORK_001: 'Địa chỉ mạng từng được ghi nhận.', NETWORK_002: 'Địa chỉ mạng mới so với lịch sử thiết bị.', NETWORK_003: 'Nhà cung cấp tích hợp báo VPN hoặc proxy.', NETWORK_004: 'Nhà cung cấp tích hợp báo uy tín IP thấp.', NETWORK_005: 'Nguồn tình báo xác nhận IP nguy hiểm.', NETWORK_006: 'Tốc độ đăng nhập thất bại từ IP cao.',
+      LOCATION_001: 'Vị trí đã từng được ghi nhận.', LOCATION_002: 'Dữ liệu vị trí đã xác minh cho thấy vị trí mới.', LOCATION_003: 'Dữ liệu đã xác minh cho thấy quốc gia mới.', LOCATION_004: 'Lịch sử và thời gian xác minh di chuyển bất khả thi.',
+      BEHAVIOR_001: 'Hành vi đăng nhập nằm trong mức quan sát thông thường.', BEHAVIOR_002: 'Tần suất đăng nhập khác thường.', BEHAVIOR_003: 'Có 3–5 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_004: 'Có 6–10 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_005: 'Có hơn 10 lần đăng nhập thất bại trong cửa sổ cấu hình.',
+      SESSION_001: 'Ngữ cảnh phiên bình thường.', SESSION_002: 'Ngữ cảnh phiên khác thường.', SESSION_003: 'Phát lại phiên đã được xác nhận; chặn.', SESSION_004: 'Sửa đổi token/phiên đã được xác nhận; chặn.', AI_ANOMALY: 'Điểm phân tích bất thường Gemini, tối đa 5.'
+    }
+    return vi[id] ?? english
+  }
+  return <section className="data-card policy-editor risk-v2-policy-editor">
+    <div className="policy-editor-heading"><div><div className="data-card-heading">{t('pages.riskV2RulesHeading')}</div><p>{t('pages.riskV2RulesDescription')}</p></div><span className="policy-version">{String(form.version)}</span></div>
+    <form onSubmit={(event) => { event.preventDefault(); onSave(form) }}>
+      <fieldset className="policy-section"><legend>{t('pages.riskV2Thresholds')}</legend><div className="policy-grid">
+        <label>{t('pages.riskV2AllowMax')}<input type="number" min="0" max="98" value={form.thresholds.allow_max} onChange={(event) => updateMap('thresholds', 'allow_max', Number(event.target.value))} /></label>
+        <label>{t('pages.riskV2MonitorMax')}<input type="number" min="1" max="99" value={form.thresholds.monitor_max} onChange={(event) => updateMap('thresholds', 'monitor_max', Number(event.target.value))} /></label>
+        <label>{t('pages.riskV2StepUpMax')}<input type="number" min="2" max="99" value={form.thresholds.step_up_max} onChange={(event) => updateMap('thresholds', 'step_up_max', Number(event.target.value))} /></label>
+      </div><p className={`policy-total ${thresholdsValid ? '' : 'invalid'}`} role="status">{t('pages.riskV2Ranges')}</p></fieldset>
+      <fieldset className="policy-section"><legend>{t('pages.riskV2AiConfig')}</legend><div className="policy-grid">
+        <label>{t('pages.riskV2AiMax')}<input type="number" min="0" max="5" value={form.ai_max_points} onChange={(event) => setForm((current) => ({ ...current, ai_max_points: Number(event.target.value) }))} /></label>
+        <label>{t('pages.riskV2AiConfidence')}<input type="number" min="0" max="1" step="0.05" value={form.ai_min_confidence} onChange={(event) => setForm((current) => ({ ...current, ai_min_confidence: Number(event.target.value) }))} /></label>
+        <label>{t('pages.riskV2AiTimeout')}<input type="number" min="1" max="10" value={form.ai_timeout_seconds} onChange={(event) => setForm((current) => ({ ...current, ai_timeout_seconds: Number(event.target.value) }))} /></label>
+        <label>{t('pages.riskV2VelocityWindow')}<input type="number" min="60" max="86400" step="60" value={form.velocity_window_seconds} onChange={(event) => setForm((current) => ({ ...current, velocity_window_seconds: Number(event.target.value) }))} /></label>
+        <label>{t('pages.riskV2NetworkFailedThreshold')}<input type="number" min="1" max="1000" value={form.network_failed_threshold} onChange={(event) => setForm((current) => ({ ...current, network_failed_threshold: Number(event.target.value) }))} /></label>
+      </div><label className="policy-active"><input type="checkbox" checked={Boolean(form.ai_enabled)} onChange={(event) => setForm((current) => ({ ...current, ai_enabled: event.target.checked }))} /> {t('pages.riskV2AiEnabled')}</label></fieldset>
+      <fieldset className="policy-section"><legend>{t('pages.riskV2Caps')}</legend><div className="policy-grid">
+        {Object.entries(form.category_caps).map(([category, value]) => <label key={category}>{t(`pages.riskCategory_${category}`)} · {t('pages.riskV2CategoryCap')}<input type="number" min="0" max={Number(catalog.AI_ANOMALY?.category === category ? 5 : category === 'AUTHENTICATION' || category === 'DEVICE' || category === 'NETWORK' ? 20 : category === 'LOCATION' || category === 'BEHAVIOR' ? 15 : 5)} value={Number(value)} onChange={(event) => updateMap('category_caps', category, Number(event.target.value))} /></label>)}
+      </div></fieldset>
+      <fieldset className="policy-section"><legend>{t('pages.riskV2RuleCatalog')}</legend><div className="risk-v2-rule-list">{rules.map(([ruleId, rule]) => { const definition = catalog[ruleId] ?? {}; return <div className="risk-v2-rule-row" key={ruleId}><label className="risk-v2-rule-enable"><input type="checkbox" checked={Boolean(rule.enabled)} disabled={Boolean(definition.hard_block)} onChange={(event) => updateRule(ruleId, 'enabled', event.target.checked)} /><span><strong>{ruleId}</strong><small>{t(`pages.riskCategory_${definition.category ?? 'BEHAVIOR'}`)} · {Number(rule.points)} {t('pages.riskV2Points')}{definition.hard_block ? ` · ${t('pages.riskV2HardBlock')}` : ''} · {ruleDescription(ruleId, definition.description ?? '')}</small></span></label><label className="risk-v2-rule-points">{t('pages.riskV2Points')}<input type="number" min="0" max={Number(form.category_caps[definition.category] ?? 20)} value={Number(rule.points)} onChange={(event) => updateRule(ruleId, 'points', Number(event.target.value))} disabled={Boolean(definition.hard_block) || ruleId === 'AI_ANOMALY'} /></label></div> })}</div></fieldset>
+      <div className="policy-actions"><button className="primary-button compact" type="submit" disabled={busy || !thresholdsValid}>{busy ? t('pages.savingPolicy') : t('pages.savePolicy')}</button></div>
+    </form>
+  </section>
 }
 
 function LockdownModal({ device, onClose, onComplete }: { device: { id?: string; name?: string }; onClose: () => void; onComplete: (reauthenticationRequired: boolean) => void }) {
+  const { t } = useTranslation()
   const [scope, setScope] = useState<'device' | 'account'>(device.id ? 'device' : 'account')
   const [reason, setReason] = useState('')
   const [confirmation, setConfirmation] = useState('')
@@ -811,14 +930,14 @@ function LockdownModal({ device, onClose, onComplete }: { device: { id?: string;
       onComplete(Boolean(response.data.reauthentication_required))
     } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
   }
-  return <div className="success-overlay lockdown-overlay"><section className="success-dialog lockdown-dialog" role="dialog" aria-modal="true" aria-labelledby="lockdown-title"><button className="lockdown-close" type="button" aria-label="Close" onClick={onClose}>×</button><div className="section-kicker">EMERGENCY SECURITY CONTROL</div><h2 id="lockdown-title">Confirm emergency lockdown</h2><p>This immediately revokes active sessions and active Passkeys in the selected scope. Account-wide lockdown also signs you out; you will need an unused recovery code to register a new Passkey.</p><form onSubmit={(event) => void submit(event)}><label><span>Scope</span><select value={scope} onChange={(event) => setScope(event.target.value as 'device' | 'account')}><option value="device" disabled={!device.id}>{device.id ? `This device · ${device.name ?? device.id}` : 'This device unavailable'}</option><option value="account">Entire account</option></select></label><label><span>Reason for the audit record</span><textarea value={reason} onChange={(event) => setReason(event.target.value)} minLength={5} maxLength={300} required placeholder="Describe why you are locking down access" /></label><label><span>Type LOCK DOWN to confirm</span><input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" required /></label>{error && <div className="status-line" role="alert">{error}</div>}<div className="lockdown-actions"><button type="button" className="quiet-button" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" className="danger-button" disabled={busy || confirmation !== 'LOCK DOWN' || reason.trim().length < 5}>{busy ? 'Revoking access…' : 'Revoke sessions and Passkeys'}</button></div></form></section></div>
+  return <div className="success-overlay lockdown-overlay"><section className="success-dialog lockdown-dialog" role="dialog" aria-modal="true" aria-labelledby="lockdown-title"><button className="lockdown-close" type="button" aria-label={t('pages.close')} onClick={onClose}>×</button><div className="section-kicker">{t('pages.lockdownKicker')}</div><h2 id="lockdown-title">{t('pages.lockdownTitle')}</h2><p>{t('pages.lockdownDescription')}</p><form onSubmit={(event) => void submit(event)}><label><span>{t('pages.lockdownScope')}</span><select value={scope} onChange={(event) => setScope(event.target.value as 'device' | 'account')}><option value="device" disabled={!device.id}>{device.id ? t('pages.lockdownDevice', { name: device.name ?? device.id }) : t('pages.lockdownDeviceUnavailable')}</option><option value="account">{t('pages.lockdownAllAccount')}</option></select></label><label><span>{t('pages.lockdownReason')}</span><textarea value={reason} onChange={(event) => setReason(event.target.value)} minLength={5} maxLength={300} required placeholder={t('pages.lockdownReasonPlaceholder')} /></label><label><span>{t('pages.lockdownConfirmLabel')}</span><input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" required /></label>{error && <div className="status-line" role="alert">{error}</div>}<div className="lockdown-actions"><button type="button" className="quiet-button" onClick={onClose} disabled={busy}>{t('pages.cancel')}</button><button type="submit" className="danger-button" disabled={busy || confirmation !== 'LOCK DOWN' || reason.trim().length < 5}>{busy ? t('pages.revokingAccess') : t('pages.revokeSessionsPasskeys')}</button></div></form></section></div>
 }
-
 function SuccessDialog({ message, onClose }: { message: string; onClose: () => void }) {
   return <div className="success-overlay"><section className="success-dialog" role="dialog" aria-modal="true" aria-labelledby="success-title"><h2 id="success-title">Thành công</h2><p>{message}</p><button className="primary-button compact" autoFocus onClick={onClose}>Tiếp tục</button></section></div>
 }
 
 function ProfileEditor({ profile, requiresPasswordSetup, onPasswordSetupComplete }: { profile: Record<string, unknown>; requiresPasswordSetup: boolean; onPasswordSetupComplete: () => void }) {
+  const { t } = useTranslation()
   const [googleAvailable, setGoogleAvailable] = useState(false)
   const [securityOpen, setSecurityOpen] = useState(requiresPasswordSetup)
   const [form, setForm] = useState<Record<string, string>>(() => Object.fromEntries(['display_name','contact_email','birth_date','gender','country','city','bio','phone'].map((key) => [key, String(profile[key] ?? '')])))
@@ -832,58 +951,61 @@ function ProfileEditor({ profile, requiresPasswordSetup, onPasswordSetupComplete
   useEffect(() => { if (requiresPasswordSetup) setSecurityOpen(true) }, [requiresPasswordSetup])
   async function save(event: React.FormEvent) {
     event.preventDefault(); setBusy(true)
-    try { await api.patch('/profile', { ...form, birth_date: form.birth_date || null, contact_email: form.contact_email || null, gender: form.gender || null, country: form.country || null, city: form.city || null, bio: form.bio || null, phone: form.phone || null }); setMessage('Đã lưu hồ sơ.') }
+    try { await api.patch('/profile', { ...form, birth_date: form.birth_date || null, contact_email: form.contact_email || null, gender: form.gender || null, country: form.country || null, city: form.city || null, bio: form.bio || null, phone: form.phone || null }); setMessage(t('pages.profileSaved')) }
     catch (error) { setMessage(errorMessage(error)) } finally { setBusy(false) }
   }
   async function upload(file?: File) {
     if (!file) return
     const objectUrl = URL.createObjectURL(file); setPreview(objectUrl); setBusy(true)
-    try { const body = new FormData(); body.append('file', file); await api.post('/profile/avatar', body); setMessage('Đã tải ảnh đại diện.') }
+    try { const body = new FormData(); body.append('file', file); await api.post('/profile/avatar', body); setMessage(t('pages.avatarUploaded')) }
     catch (error) { URL.revokeObjectURL(objectUrl); setPreview(''); setMessage(errorMessage(error)) } finally { setBusy(false) }
   }
   async function changePassword(event: React.FormEvent) {
     event.preventDefault(); setBusy(true)
     try {
       const response = await api.post('/auth/password/change', { current_password: currentPassword || undefined, new_password: newPassword, confirm_password: newPasswordConfirm })
-      setCurrentPassword(''); setNewPassword(''); setNewPasswordConfirm(''); setMessage('Đã thiết lập mật khẩu.')
+      setCurrentPassword(''); setNewPassword(''); setNewPasswordConfirm(''); setMessage(response.data.password_was_set ? t('pages.passwordSetSuccess') : t('pages.passwordChangedSuccess'))
+      if (response.data.password_was_set) setSecurityOpen(false)
       if (!response.data.requires_password_setup) onPasswordSetupComplete()
     } catch (error) { setMessage(errorMessage(error)) } finally { setBusy(false) }
   }
   return <section className="data-card profile-card">
-    <div className="data-card-heading">Hồ sơ cá nhân</div>
-    <div role="status" className="status-line">{message || 'Cập nhật thông tin cá nhân và phương thức bảo mật.'}</div>
+    <div className="data-card-heading">{t('pages.profile')}</div>
+    <div role="status" className="status-line">{message || t('pages.profileCopy')}</div>
     <form className="profile-form" onSubmit={(event) => void save(event)}>
       <div className="profile-avatar-row">
-        {(preview || profile.avatar_url) ? <img className="avatar-preview" src={preview || `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}${String(profile.avatar_url)}`} alt="Ảnh đại diện" /> : <div className="avatar-preview" aria-label="Chưa có ảnh đại diện" />}
-        <label>Ảnh đại diện<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void upload(event.target.files?.[0])} /></label>
+        {(preview || profile.avatar_url) ? <img className="avatar-preview" src={preview || `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}${String(profile.avatar_url)}`} alt={t('pages.avatar')} /> : <div className="avatar-preview" aria-label={t('pages.noAvatar')} />}
+        <label>{t('pages.avatar')}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void upload(event.target.files?.[0])} /></label>
       </div>
-      <fieldset className="profile-group"><legend>Thông tin cá nhân</legend>
-        <label>Tên hiển thị<input value={form.display_name} maxLength={100} onChange={(event) => setForm({ ...form, display_name: event.target.value })} required /></label>
-        <label>Ngày sinh<input type="date" value={form.birth_date} onChange={(event) => setForm({ ...form, birth_date: event.target.value })} /></label>
-        <label>Giới tính<select value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value })}><option value="">Chưa chọn</option><option value="female">Nữ</option><option value="male">Nam</option><option value="non_binary">Phi nhị nguyên</option><option value="prefer_not_to_say">Không muốn nêu</option></select></label>
-        <label className="profile-wide">Giới thiệu<textarea value={form.bio} maxLength={500} onChange={(event) => setForm({ ...form, bio: event.target.value })} /></label>
-        <span>Tuổi: {String(profile.age ?? 'chưa cung cấp')}</span>
+      <fieldset className="profile-group"><legend>{t('pages.personalInfo')}</legend>
+        <label>{t('pages.displayName')}<input value={form.display_name} maxLength={100} onChange={(event) => setForm({ ...form, display_name: event.target.value })} required /></label>
+        <label>{t('pages.birthDate')}<input type="date" value={form.birth_date} onChange={(event) => setForm({ ...form, birth_date: event.target.value })} /></label>
+        <label>{t('pages.gender')}<select value={form.gender} onChange={(event) => setForm({ ...form, gender: event.target.value })}><option value="">{t('pages.unselected')}</option><option value="female">{t('pages.female')}</option><option value="male">{t('pages.male')}</option><option value="non_binary">{t('pages.nonBinary')}</option><option value="prefer_not_to_say">{t('pages.preferNot')}</option></select></label>
+        <label className="profile-wide">{t('pages.bio')}<textarea value={form.bio} maxLength={500} onChange={(event) => setForm({ ...form, bio: event.target.value })} /></label>
+        <span>{t('pages.age')}: {String(profile.age ?? t('pages.notProvided'))}</span>
       </fieldset>
-      <fieldset className="profile-group"><legend>Thông tin liên hệ</legend>
-        <label>Email đăng nhập<input value={String(profile.email ?? '')} disabled /></label>
-        <label>Email liên hệ<input type="email" value={form.contact_email} onChange={(event) => setForm({ ...form, contact_email: event.target.value })} /></label>
-        <label>Số điện thoại<input type="tel" value={form.phone} maxLength={32} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>
-        <label>Quốc gia<input value={form.country} maxLength={100} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label>
-        <label>Thành phố<input value={form.city} maxLength={100} onChange={(event) => setForm({ ...form, city: event.target.value })} /></label>
+      <fieldset className="profile-group"><legend>{t('pages.contactInfo')}</legend>
+        <label>{t('pages.loginEmail')}<input value={String(profile.email ?? '')} disabled /></label>
+        <label>{t('pages.contactEmail')}<input type="email" value={form.contact_email} onChange={(event) => setForm({ ...form, contact_email: event.target.value })} /></label>
+        <label>{t('pages.phone')}<input type="tel" value={form.phone} maxLength={32} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>
+        <label>{t('pages.country')}<input value={form.country} maxLength={100} onChange={(event) => setForm({ ...form, country: event.target.value })} /></label>
+        <label>{t('pages.city')}<input value={form.city} maxLength={100} onChange={(event) => setForm({ ...form, city: event.target.value })} /></label>
       </fieldset>
-      <button className="primary-button compact profile-save" disabled={busy}>Lưu hồ sơ</button>
+      <button className="primary-button compact profile-save" disabled={busy}>{t('pages.saveProfile')}</button>
     </form>
     <details id="security" className="security-accordion" open={securityOpen} onToggle={(event) => { const open = (event.currentTarget as HTMLDetailsElement).open; if (requiresPasswordSetup && !open) setSecurityOpen(true); else setSecurityOpen(open) }}>
-      <summary>{requiresPasswordSetup ? 'Thiết lập mật khẩu bắt buộc' : 'Bảo mật · Đổi hoặc thiết lập mật khẩu'}</summary>
-      {requiresPasswordSetup && <p className="security-required-copy">Bạn cần tạo mật khẩu trước khi sử dụng các tính năng khác.</p>}
+      <summary>{requiresPasswordSetup ? t('pages.requiredPassword') : t('pages.securityChangePassword')}</summary>
+      {requiresPasswordSetup && <p className="security-required-copy">{t('pages.mustSetPassword')}</p>}
       <form className="profile-form password-form" onSubmit={(event) => void changePassword(event)}>
-        {!requiresPasswordSetup && <label>Mật khẩu hiện tại<input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>}
-        <label>Mật khẩu mới<input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required /></label>
-        <label>Xác nhận mật khẩu mới<input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPasswordConfirm} onChange={(event) => setNewPasswordConfirm(event.target.value)} required /></label>
-        <button className="primary-button compact profile-save" disabled={busy}>{requiresPasswordSetup ? 'Thiết lập mật khẩu' : 'Cập nhật mật khẩu'}</button>
+        {!requiresPasswordSetup && <label>{t('pages.currentPassword')}<input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required /></label>}
+        <p className="password-hint">{t('pages.passwordRule')}</p>
+        <label>{t('pages.newPassword')}<input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required /></label>
+        <label>{t('pages.confirmNewPassword')}<input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPasswordConfirm} onChange={(event) => setNewPasswordConfirm(event.target.value)} aria-invalid={Boolean(newPasswordConfirm && newPassword !== newPasswordConfirm)} required /></label>
+        {newPasswordConfirm && newPassword !== newPasswordConfirm && <p className="password-hint invalid" role="alert">{t('pages.passwordsDoNotMatch')}</p>}
+        <button className="primary-button compact profile-save" disabled={busy || newPassword !== newPasswordConfirm}>{busy ? t('pages.savingPolicy') : requiresPasswordSetup ? t('pages.setPassword') : t('pages.updatePassword')}</button>
       </form>
     </details>
-    {googleAvailable && <button className="recovery-link" disabled={Boolean(profile.google_linked)} onClick={() => { window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/link/start` }}>{profile.google_linked ? 'Google account linked' : 'Link Google account'}</button>}
+    {googleAvailable && <button className="recovery-link" disabled={Boolean(profile.google_linked)} onClick={() => { window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/link/start` }}>{profile.google_linked ? t('pages.linked') : t('pages.linkGoogle')}</button>}
   </section>
 }
 
@@ -904,13 +1026,14 @@ function DataTable({ rows, columns, renderActions, compact = false, variant = 'd
     const normalized = String(value).toLowerCase().replaceAll('-', '_').replaceAll(' ', '_')
     if (column === 'risk_level' || column === 'severity') return `table-badge ${normalized}`
     if (column === 'status' && variant === 'users') return `table-badge status-badge ${['active'].includes(normalized) ? 'positive' : ['disabled', 'locked'].includes(normalized) ? 'negative' : normalized === 'pending' ? 'warning' : 'neutral'}`
-    if (['status', 'decision', 'active', 'is_read', 'is_trusted', 'step_up_completed'].includes(column)) return `table-badge ${['success','active','allow','true','verified','read'].includes(normalized) ? 'positive' : ['failed','blocked','deny','false','locked','critical'].includes(normalized) ? 'negative' : ['pending','step_up','step_up_required','warning'].includes(normalized) ? 'warning' : 'neutral'}`
+    if (['status', 'decision', 'active', 'is_read', 'recognized', 'step_up_completed'].includes(column)) return `table-badge ${['success','active','allow','true','verified','read'].includes(normalized) ? 'positive' : ['failed','blocked','deny','false','locked','critical'].includes(normalized) ? 'negative' : ['pending','step_up','step_up_required','warning'].includes(normalized) ? 'warning' : 'neutral'}`
     return ''
   }
   const formatCell = (column: string, value: unknown) => {
     if (value == null || value === '') return '—'
+    if (typeof value === 'object') return <details className="table-object-details"><summary>{t('pages.viewDetails')}</summary><pre>{JSON.stringify(value, null, 2)}</pre></details>
     if (compact && ['created_at','last_seen_at','last_active_at'].includes(column) && typeof value === 'string') { const date = new Date(value); if (!Number.isNaN(date.getTime())) return <time dateTime={date.toISOString()}>{new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(date)}</time> }
-    const rendered = displayValue(value)
+    const rendered = column === 'score' && typeof value === 'number' ? `${Math.round(value)} / 100` : displayValue(value)
     const normalizedUserLoginStatus = userLoginHistory && column === 'status' ? String(value).toLowerCase().replaceAll('-', '_').replaceAll(' ', '_') : ''
     const userLoginStatusBadge = normalizedUserLoginStatus === 'success' || normalizedUserLoginStatus === 'failed'
     const badge = compact || (variant === 'users' && column === 'status') || userLoginStatusBadge ? statusClass(column, value) : ''
@@ -920,15 +1043,15 @@ function DataTable({ rows, columns, renderActions, compact = false, variant = 'd
 }
 
 function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigate: (path: string) => void; onSignOut: () => Promise<void> }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [rows, setRows] = useState<Record<string, unknown>[]>([])
   const [dashboard, setDashboard] = useState<Record<string, unknown> | null>(null)
-  const [message, setMessage] = useState('Loading administrator data...')
+  const [message, setMessage] = useState(t('pages.loadingAdmin'))
   const [busy, setBusy] = useState(false)
   const [reload, setReload] = useState(0)
   const [search, setSearch] = useState('')
   
-  const [selectedRiskLevel, setSelectedRiskLevel] = useState<'low' | 'medium' | 'high' | null>(null)
+  const [selectedRiskLevel, setSelectedRiskLevel] = useState<'LOW' | 'GUARDED' | 'HIGH' | 'CRITICAL' | null>(null)
   const [riskAssessments, setRiskAssessments] = useState<Record<string, unknown>[]>([])
   const [riskDetailsLoading, setRiskDetailsLoading] = useState(false)
   const [riskDetailsError, setRiskDetailsError] = useState('')
@@ -939,8 +1062,8 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
   const names: Record<string, string> = { 
     '/admin/dashboard': t('pages.monitoring'), 
     '/admin/users': t('pages.userManagement'), 
-    '/admin/risk-policies': t('pages.riskPolicies'),
-    '/admin/security-policies': 'Device Trust Policies',
+    '/admin/risk-policies': t('nav.loginProtection'),
+    '/admin/security-policies': t('nav.riskEngineV2'),
     '/admin/audit-logs': t('pages.auditLogs'), 
     '/admin/feedback': t('pages.riskFeedback'), 
     '/admin/ai-models': t('pages.modelMetadata') 
@@ -949,19 +1072,19 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
   useEffect(() => {
     let alive = true
     async function load() {
-      setMessage('Loading administrator data...')
+      setMessage(t('pages.loadingAdmin'))
       try {
         const profile = await api.get('/auth/me')
         if (profile.data.role !== 'admin') throw new Error('Administrator access is required')
         if (path === '/admin/dashboard') {
-          const [response, securityResponse] = await Promise.all([api.get('/admin/dashboard'), api.get('/admin/security-dashboard')])
-          if (alive) { setDashboard({ ...response.data, device_security: securityResponse.data.devices }); setMessage('Live figures from the PostgreSQL database.') }
+          const response = await api.get('/admin/dashboard')
+          if (alive) { setDashboard(response.data); setMessage('Live figures from the PostgreSQL database.') }
         } else if (path === '/admin/users') {
           const response = await api.get('/admin/users', { params: { search: search || undefined } })
           if (alive) { setRows(response.data); setMessage(`${response.data.length} user(s) shown.`) }
         } else if (path === '/admin/security-policies') {
-          const [policyResponse, historyResponse] = await Promise.all([api.get('/admin/device-trust-policies'), api.get('/admin/device-trust-policies/history')])
-          if (alive) { setRows(policyResponse.data); setPolicyHistory(historyResponse.data.items); setMessage('Active adaptive policy and immutable change history.') }
+          const [policyResponse, historyResponse] = await Promise.all([api.get('/admin/risk-engine-v2/config'), api.get('/admin/risk-engine-v2/history')])
+          if (alive) { setRows([{ ...policyResponse.data.policy, risk_engine_v2_config: policyResponse.data.config, risk_engine_v2_rule_catalog: policyResponse.data.rule_catalog }]); setPolicyHistory(historyResponse.data.items); setMessage(t('pages.policyLive')) }
         } else {
           const endpoint = path === '/admin/risk-policies' ? '/admin/risk-policies' : path === '/admin/audit-logs' ? '/admin/audit-logs' : path === '/admin/feedback' ? '/admin/risk-assessments' : '/admin/ai-models'
           const response = await api.get(endpoint)
@@ -971,7 +1094,7 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
     }
     void load()
     return () => { alive = false }
-  }, [path, reload, search])
+  }, [path, reload, search, i18n.language])
 
   async function action(operation: () => Promise<unknown>, success: string) {
     setBusy(true)
@@ -980,7 +1103,7 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
     finally { setBusy(false) }
   }
 
-  async function showRiskAssessments(level: 'low' | 'medium' | 'high') {
+  async function showRiskAssessments(level: 'LOW' | 'GUARDED' | 'HIGH' | 'CRITICAL') {
     setSelectedRiskLevel(level)
     setRiskDetailsLoading(true)
     setRiskDetailsError('')
@@ -1002,7 +1125,7 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
 
     const question = riskChatInput.trim()
     const history = riskChatMessages.slice(-12)
-    const contextQuestion = `For the selected ${selectedRiskLevel.toUpperCase()} risk group in the admin security dashboard, answer using your backend verified admin telemetry. ${question}`
+    const contextQuestion = `For the selected ${selectedRiskLevel} risk group in the admin security dashboard, answer using your backend verified admin telemetry. ${question}`
     setRiskChatMessages((messages) => [...messages, { role: 'user', text: question }])
     setRiskChatInput('')
     setRiskDetailsLoading(true)
@@ -1022,26 +1145,25 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
     void action(() => api.post('/admin/ai-models', { name, version, algorithm: 'external-service', artifact_path: 'metadata-only', feature_schema: {}, status: 'training' }), 'Model metadata saved.')
   }
 
-  const nav = [['/admin/dashboard', t('nav.dashboard')], ['/admin/users', t('nav.users')], ['/admin/risk-policies', t('nav.policies')], ['/admin/security-policies', t('nav.deviceTrustPolicies')], ['/admin/audit-logs', t('nav.audit')], ['/admin/feedback', t('nav.feedback')], ['/admin/ai-models', t('nav.models')]] as const
+  const nav = [['/admin/dashboard', t('nav.dashboard')], ['/admin/users', t('nav.users')], ['/admin/risk-policies', t('nav.loginProtection')], ['/admin/security-policies', t('nav.riskEngineV2')], ['/admin/audit-logs', t('nav.audit')], ['/admin/feedback', t('nav.feedback')], ['/admin/ai-models', t('nav.models')]] as const
   const riskCounts = dashboard?.risk_distribution as Record<string, unknown> | undefined
   const userCounts = dashboard?.users as Record<string, unknown> | undefined
   const recent = dashboard?.recent_logins as Record<string, unknown>[] | undefined
   const alerts = dashboard?.recent_alerts as Record<string, unknown>[] | undefined
-  const deviceSecurity = dashboard?.device_security as Record<string, number> | undefined
 
-  return <div className="app-shell console-shell"><header className="topbar"><a className="brand" href="/admin/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/admin/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><HeaderRiskBadge riskData={readLoginRiskData()} /><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> ADMIN · GEMINI AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
+  return <div className="app-shell console-shell"><header className="topbar"><a className="brand" href="/admin/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/admin/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><HeaderRiskBadge riskData={readLoginRiskData()} /><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> {t('nav.admin')} · GEMINI AI</span><button className="quiet-button" onClick={() => void onSignOut()}>{t('common.signOut')}</button></div></header>
     <div className="console-layout"><aside className="console-nav"><div className="section-kicker">{t('nav.admin')}</div>{nav.map(([href, label]) => <button key={href} title={label} aria-label={label} className={path === href ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}</aside>
       <main className="console-content"><div className="console-heading"><div><div className="section-kicker">{t('pages.adminRole')}</div><h1>{names[path] ?? t('nav.admin')}</h1><p>{t('pages.adminCopy')}</p></div>{path === '/admin/ai-models' && <button className="primary-button compact" onClick={() => void createModel()} disabled={busy}>{t('pages.addModel')}</button>}</div>
         {path === '/admin/users' && <input className="admin-search" aria-label="Search users" placeholder="Search username, email or display name" value={search} onChange={(event) => setSearch(event.target.value)} />}
         <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
         
-        {path === '/admin/dashboard' && dashboard && <><div className="metric-grid">{[['Total users', userCounts?.total], ['Active users', userCounts?.active], ['Locked users', userCounts?.locked], ['Passkeys', dashboard.passkeys], ['Active sessions', dashboard.active_sessions], ['Blocked logins', dashboard.blocked_logins], ['Step-up events', dashboard.step_up_events]].map(([label, value]) => <div className="metric-card" key={String(label)}><span className="metric-label"><MetricIcon label={String(label)} admin />{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}{(['low', 'medium', 'high'] as const).map((level) => <button type="button" className={`metric-card risk-metric-card ${level} ${selectedRiskLevel === level ? 'selected' : ''}`} key={level} onClick={() => void showRiskAssessments(level)} aria-expanded={selectedRiskLevel === level} aria-controls="admin-risk-details"><span className="metric-label"><MetricIcon label={`${level} risk`} admin />{level.toUpperCase()} assessments <small>· click for details</small></span><strong>{String(riskCounts?.[level] ?? 0)}</strong></button>)}</div><div className="metric-grid admin-device-metrics">{[["Total devices", deviceSecurity?.total_devices], ["Trusted devices", deviceSecurity?.trusted_devices], ["Suspicious devices", deviceSecurity?.suspicious_devices], ["Inactive devices", deviceSecurity?.inactive_devices]].map(([label, value]) => <div className="metric-card" key={String(label)}><span className="metric-label"><MetricIcon label={String(label)} admin />{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}</div>{selectedRiskLevel && <section className="data-card admin-risk-details" id="admin-risk-details"><div className="data-card-heading">{selectedRiskLevel.toUpperCase()} risk assessments</div><div className="assessment-stats"><div><span>Total assessments</span><strong>{String(riskCounts?.[selectedRiskLevel] ?? 0)}</strong></div><div><span>Average score · latest loaded results</span><strong>{(() => { const matching = riskAssessments.filter((assessment) => String(assessment.risk_level).toLowerCase() === selectedRiskLevel); return matching.length ? `${Math.round(matching.reduce((total, assessment) => total + Number(assessment.risk_score ?? 0), 0) / matching.length * 100)}%` : '—' })()}</strong></div><div><span>Loaded matching records</span><strong>{riskAssessments.filter((assessment) => String(assessment.risk_level).toLowerCase() === selectedRiskLevel).length}</strong></div><div><span>Displayed record limit</span><strong>100 latest</strong></div></div>{riskDetailsLoading ? <div className="empty-state">Loading risk assessments…</div> : riskDetailsError ? <div className="status-line" role="alert">{riskDetailsError}</div> : <DataTable rows={riskAssessments.filter((assessment) => String(assessment.risk_level).toLowerCase() === selectedRiskLevel)} columns={['username', 'risk_score', 'decision', 'is_simulated', 'created_at']} />}<section className="risk-chat" aria-label="Risk assessment chat"><div className="risk-chat-heading"><div><strong>Risk assistant</strong><span>Backend grounded security copilot</span></div><span className="simulation-tag">GEMINI AI</span></div><div className="risk-chat-log" role="log" aria-live="polite">{riskChatMessages.length === 0 && <p className="risk-chat-welcome">Hỏi về số liệu của nhóm rủi ro {selectedRiskLevel.toUpperCase()} đang được hiển thị.</p>}{riskChatMessages.map((chatMessage, index) => <p key={`${index}-${chatMessage.role}`} className={`risk-chat-message ${chatMessage.role}`}><strong>{chatMessage.role === 'user' ? 'You' : 'Assistant'}</strong>{chatMessage.text}</p>)}</div><form className="risk-chat-form" onSubmit={sendRiskChatMessage}><input aria-label="Ask about risk statistics" value={riskChatInput} onChange={(event) => setRiskChatInput(event.target.value)} placeholder="Hỏi về số liệu rủi ro…" maxLength={500} /><button type="submit" disabled={!riskChatInput.trim() || riskDetailsLoading}>Send</button></form></section></section>}<section className="data-card"><div className="data-card-heading">Recent login activity</div><DataTable rows={recent ?? []} columns={['username', 'ip_address', 'status', 'risk_level', 'decision', 'created_at']} compact /></section><section className="data-card"><div className="data-card-heading">Recent security alerts</div><DataTable rows={alerts ?? []} columns={['user_id', 'type', 'severity', 'message', 'created_at']} compact renderActions={(row) => row.approval_available ? <button className="table-action" onClick={() => void action(() => api.post(`/admin/security-alerts/${String(row.id)}/approve-device`), 'Device approved. Ask the user to retry Passkey login.')}>Approve device</button> : null} /></section></>}
+        {path === '/admin/dashboard' && dashboard && <><div className="metric-grid">{[['Total users', userCounts?.total], ['Active users', userCounts?.active], ['Locked users', userCounts?.locked], ['Passkeys', dashboard.passkeys], ['Active sessions', dashboard.active_sessions], ['Blocked logins', dashboard.blocked_logins], ['Step-up events', dashboard.step_up_events]].map(([label, value]) => <div className="metric-card" key={String(label)}><span className="metric-label"><MetricIcon label={String(label)} admin />{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}{(['LOW', 'GUARDED', 'HIGH', 'CRITICAL'] as const).map((level) => <button type="button" className={`metric-card risk-metric-card ${level.toLowerCase()} ${selectedRiskLevel === level ? 'selected' : ''}`} key={level} onClick={() => void showRiskAssessments(level)} aria-expanded={selectedRiskLevel === level} aria-controls="admin-risk-details"><span className="metric-label"><MetricIcon label={`${level} risk`} admin />{level} assessments <small>· click for details</small></span><strong>{String(riskCounts?.[level] ?? 0)}</strong></button>)}</div>{selectedRiskLevel && <section className="data-card admin-risk-details" id="admin-risk-details"><div className="data-card-heading">{selectedRiskLevel.toUpperCase()} risk assessments</div><div className="assessment-stats"><div><span>Total assessments</span><strong>{String(riskCounts?.[selectedRiskLevel] ?? 0)}</strong></div><div><span>Average score · latest loaded results</span><strong>{(() => { const matching = riskAssessments.filter((assessment) => String(assessment.risk_level).toUpperCase() === selectedRiskLevel); return matching.length ? `${Math.round(matching.reduce((total, assessment) => total + Number(assessment.score ?? 0), 0) / matching.length)}%` : '—' })()}</strong></div><div><span>Loaded matching records</span><strong>{riskAssessments.filter((assessment) => String(assessment.risk_level).toUpperCase() === selectedRiskLevel).length}</strong></div><div><span>Displayed record limit</span><strong>100 latest</strong></div></div>{riskDetailsLoading ? <div className="empty-state">Loading risk assessments…</div> : riskDetailsError ? <div className="status-line" role="alert">{riskDetailsError}</div> : <DataTable rows={riskAssessments.filter((assessment) => String(assessment.risk_level).toUpperCase() === selectedRiskLevel)} columns={['username', 'score', 'risk_level', 'decision', 'risk_engine_v2', 'is_simulated', 'created_at']} />}<section className="risk-chat" aria-label="Risk assessment chat"><div className="risk-chat-heading"><div><strong>Risk assistant</strong><span>Backend grounded security copilot</span></div><span className="simulation-tag">GEMINI AI</span></div><div className="risk-chat-log" role="log" aria-live="polite">{riskChatMessages.length === 0 && <p className="risk-chat-welcome">Hỏi về số liệu của nhóm rủi ro {selectedRiskLevel.toUpperCase()} đang được hiển thị.</p>}{riskChatMessages.map((chatMessage, index) => <p key={`${index}-${chatMessage.role}`} className={`risk-chat-message ${chatMessage.role}`}><strong>{chatMessage.role === 'user' ? 'You' : 'Assistant'}</strong>{chatMessage.text}</p>)}</div><form className="risk-chat-form" onSubmit={sendRiskChatMessage}><input aria-label="Ask about risk statistics" value={riskChatInput} onChange={(event) => setRiskChatInput(event.target.value)} placeholder="Hỏi về số liệu rủi ro…" maxLength={500} /><button type="submit" disabled={!riskChatInput.trim() || riskDetailsLoading}>Send</button></form></section></section>}<section className="data-card"><div className="data-card-heading">Recent login activity</div><DataTable rows={recent ?? []} columns={['username', 'ip_address', 'status', 'risk_level', 'decision', 'created_at']} compact /></section><section className="data-card"><div className="data-card-heading">Recent security alerts</div><DataTable rows={alerts ?? []} columns={['user_id', 'type', 'severity', 'message', 'created_at']} compact /></section></>}
         
         {path === '/admin/users' && <DataTable rows={rows} columns={['username', 'email', 'display_name', 'role', 'status', 'email_verified', 'failed_attempts', 'last_login_at', 'created_at']} variant="users" renderActions={(row) => <select className="table-select" aria-label={`Change status for ${String(row.username)}`} value={String(row.status)} onChange={(event) => void action(() => api.patch(`/admin/users/${String(row.id)}/status`, { status: event.target.value }), 'User status updated.')}><option value="active">Active</option><option value="locked">Locked</option><option value="disabled">Disabled</option><option value="pending">Pending</option></select>} />}
-        {path === '/admin/security-policies' && rows[0] && <><DeviceTrustPolicyForm policy={rows[0]} busy={busy} onSave={(changes) => void action(() => api.patch(`/admin/device-trust-policies/${String(rows[0].id)}`, changes), 'Adaptive device trust policy updated.')} /><section className="data-card"><div className="data-card-heading">Policy change history</div><DataTable rows={policyHistory} columns={['created_at', 'actor_id', 'snapshot']} /></section></>}
-        {path === '/admin/risk-policies' && <DataTable rows={rows} columns={['name', 'allow_threshold', 'deny_threshold', 'max_failed_attempts', 'lockout_minutes', 'step_up_methods', 'otp_ttl_seconds', 'session_ttl_minutes', 'blocked_countries', 'is_active']} renderActions={(row) => <button className="table-action" onClick={() => { const allow = window.prompt('Allow threshold (0-1)', String(row.allow_threshold)); const deny = window.prompt('Deny threshold (0-1)', String(row.deny_threshold)); if (allow && deny) void action(() => api.patch(`/admin/risk-policies/${String(row.id)}`, { allow_threshold: Number(allow), deny_threshold: Number(deny) }), 'Risk policy thresholds updated.') }}>Edit thresholds</button>} />}
+        {path === '/admin/security-policies' && rows[0] && <><RiskEngineV2PolicyForm policy={rows[0]} busy={busy} onSave={(config) => void action(() => api.patch('/admin/risk-engine-v2/config', { config }), t('pages.riskV2ConfigSaved'))} /><section className="data-card"><div className="data-card-heading">{t('pages.policyHistory')}</div><DataTable rows={policyHistory} columns={['created_at', 'actor_id', 'snapshot']} /></section></>}
+        {path === '/admin/risk-policies' && <DataTable rows={rows} columns={['name', 'max_failed_attempts', 'lockout_minutes', 'step_up_methods', 'otp_ttl_seconds', 'session_ttl_minutes', 'is_active']} />}
         {path === '/admin/audit-logs' && <DataTable rows={rows} columns={['id', 'actor_id', 'action', 'entity_type', 'entity_id', 'ip_address', 'details', 'created_at']} />}
-        {path === '/admin/feedback' && <DataTable rows={rows} columns={['username', 'risk_level', 'decision', 'risk_score', 'is_simulated', 'created_at']} renderActions={(row) => <><button className="table-action" onClick={() => void action(() => api.post('/admin/risk-feedback', { risk_assessment_id: String(row.id), label: 'legitimate' }), 'Assessment labeled legitimate.')}>Legitimate</button><button className="table-action danger-text" onClick={() => void action(() => api.post('/admin/risk-feedback', { risk_assessment_id: String(row.id), label: 'fraud' }), 'Assessment labeled fraud.')}>Fraud</button></>} />}
+        {path === '/admin/feedback' && <DataTable rows={rows} columns={['username', 'risk_level', 'decision', 'score', 'risk_engine_v2', 'is_simulated', 'created_at']} renderActions={(row) => <><button className="table-action" onClick={() => void action(() => api.post('/admin/risk-feedback', { risk_assessment_id: String(row.id), label: 'legitimate' }), 'Assessment labeled legitimate.')}>Legitimate</button><button className="table-action danger-text" onClick={() => void action(() => api.post('/admin/risk-feedback', { risk_assessment_id: String(row.id), label: 'fraud' }), 'Assessment labeled fraud.')}>Fraud</button></>} />}
         {path === '/admin/ai-models' && <DataTable rows={rows} columns={['name', 'version', 'algorithm', 'artifact_path', 'training_samples', 'status', 'activated_at', 'created_at']} />}
       </main></div><footer className="footer"><span>ADMIN OPERATIONS ARE AUDITED</span><span>ROLE CHECKED BY FASTAPI</span></footer></div>
 }

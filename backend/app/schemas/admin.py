@@ -10,33 +10,23 @@ class UserStatusUpdate(BaseModel):
 
 
 class RiskPolicyUpdate(BaseModel):
-    allow_threshold: Decimal | None = Field(default=None, ge=0, le=1)
-    deny_threshold: Decimal | None = Field(default=None, ge=0, le=1)
     max_failed_attempts: int | None = Field(default=None, ge=1, le=100)
     lockout_minutes: int | None = Field(default=None, ge=1, le=10080)
     step_up_methods: list[Literal["passkey", "email_otp", "recovery_code"]] | None = None
     otp_ttl_seconds: int | None = Field(default=None, ge=30, le=3600)
     session_ttl_minutes: int | None = Field(default=None, ge=1, le=10080)
-    blocked_countries: list[str] | None = None
     is_active: bool | None = None
+
+
+class RiskEngineV2ConfigUpdate(BaseModel):
+    config: dict[str, Any]
 
     @model_validator(mode="after")
-    def check_threshold_order(self) -> "RiskPolicyUpdate":
-        if self.allow_threshold is not None and self.deny_threshold is not None and self.allow_threshold >= self.deny_threshold:
-            raise ValueError("allow_threshold must be lower than deny_threshold")
+    def validate_config(self) -> "RiskEngineV2ConfigUpdate":
+        from app.services.risk_v2 import validate_risk_config
+
+        validate_risk_config(self.config)
         return self
-
-
-class DeviceTrustPolicyUpdate(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-    name: str | None = Field(default=None, min_length=3, max_length=100)
-    min_device_trust_score: int | None = Field(default=None, ge=0, le=100)
-    low_trust_action: Literal["step_up", "revoke_sessions"] | None = None
-    high_login_risk_threshold: float | None = Field(default=None, ge=0, le=1)
-    high_risk_action: Literal["block", "step_up", "revoke_sessions"] | None = None
-    inactive_after_days: int | None = Field(default=None, ge=1, le=3650)
-    suspicious_drop_points: int | None = Field(default=None, ge=1, le=100)
-    is_active: bool | None = None
 
 
 class LockdownRequest(BaseModel):

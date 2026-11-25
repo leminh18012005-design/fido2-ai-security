@@ -14,17 +14,15 @@ from webauthn.helpers.structs import PublicKeyCredentialDescriptor, UserVerifica
 from app.config import get_settings
 from app.database import get_db
 from app.models.entities import (
-    AIModel, AuditLog, Credential, Device, DeviceSecurityEvent, DeviceTrustPolicy, 
-    LoginAttempt, RiskAssessment, RiskPolicy, SecurityAlert, StepUpChallenge, 
+    AIModel, AuditLog, Credential, Device, DeviceSecurityEvent,
+    LoginAttempt, RiskAssessment, RiskPolicy, SecurityAlert, StepUpChallenge,
     User, UserAccountExtension, UserSession, WebauthnChallenge
 )
 from app.schemas.account import ChangePasswordRequest, PasswordLoginRequest, PasswordRegisterRequest
 from app.security import AuthenticatedUser, create_session_token, get_current_auth, hash_secret, set_auth_cookie
 from app.services.account_schema import account_schema_ready, require_account_schema
 from app.services.passwords import hash_password, password_policy_error, verify_password
-from app.services.risk_engine import get_risk_engine, RiskEngineUnavailable
-from app.services.device_trust import calculate_device_trust, record_device_trust
-from app.services.adaptive_policy import decide_adaptive_response
+from app.services.login_risk_v2 import evaluate_login_risk_v2
 from app.utils.request import client_ip
 
 # Import các hàm dùng chung từ auth.py
@@ -72,6 +70,13 @@ def password_register(payload: PasswordRegisterRequest, db: Session = Depends(ge
 @router.post("/password/login")
 def password_login(payload: PasswordLoginRequest, request: Request, response: Response, db: Session = Depends(get_db)) -> dict[str, object]:
     require_account_schema(db)
+    active_risk_policy = db.scalar(select(RiskPolicy).where(RiskPolicy.is_active.is_(True)).limit(1))
+    from app.models.entities import RiskEngineV2Policy
+    from app.services.risk_v2 import effective_risk_config
+    active_v2_policy = db.scalar(select(RiskEngineV2Policy).where(RiskEngineV2Policy.is_active.is_(True)).limit(1))
+    risk_config = effective_risk_config(active_v2_policy.config if active_v2_policy else {})
+    window_seconds = int(risk_config["velocity_window_seconds"])
+    max_failed = int(active_risk_policy.max_failed_attempts if active_risk_policy else risk_config["network_failed_threshold"])
     identifier = payload.identifier.strip()
     normalized_identifier = identifier.lower()
     row = db.execute(
@@ -81,17 +86,30 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
     ).first()
     user, extension = row if row else (None, None)
     now = datetime.now(timezone.utc)
+    if user is not None:
+        recent_failures = db.scalar(select(func.count()).select_from(LoginAttempt).where(
+            LoginAttempt.user_id == user.id,
+            LoginAttempt.ip_address == client_ip(request),
+            LoginAttempt.status.in_(("failed", "blocked")),
+            LoginAttempt.created_at >= now - timedelta(seconds=window_seconds),
+        )) or 0
+        if recent_failures >= max_failed:
+            db.add(AuditLog(actor_id=user.id, action="password_login_rate_limited", entity_type="user", entity_id=str(user.id), ip_address=client_ip(request), details={"window_seconds": window_seconds, "failed_attempts": int(recent_failures), "threshold": max_failed}))
+            db.commit()
+            raise HTTPException(status_code=429, detail="LOGIN_RATE_LIMITED")
     if user is not None and user.status == "locked" and user.locked_until is not None and user.locked_until <= now:
         user.status = "active"
         user.failed_attempts = 0
         user.locked_until = None
     ok, needs_rehash = verify_password(extension.password_hash if extension else None, payload.password.get_secret_value())
     if not ok or user is None or user.status != "active":
-        db.add(LoginAttempt(id=uuid4(), user_id=user.id if user else None, username_input=identifier[:255], method="password", status="failed", ip_address=client_ip(request), user_agent=request.headers.get("user-agent", "unknown"), failure_reason="invalid_credentials", completed_at=now))
+        failed_device = _get_or_create_device(db, user, request, now, count_login=False) if user is not None and user.status == "active" else None
+        db.add(LoginAttempt(id=uuid4(), user_id=user.id if user else None, username_input=identifier[:255], method="password", status="failed", device_id=failed_device.id if failed_device else None, ip_address=client_ip(request), user_agent=request.headers.get("user-agent", "unknown"), failure_reason="invalid_credentials", completed_at=now))
         if user is not None and user.status == "active":
             user.failed_attempts += 1
-            if user.failed_attempts >= 5:
-                user.locked_until = now + timedelta(minutes=15)
+            if user.failed_attempts >= max_failed:
+                lockout_seconds = active_risk_policy.lockout_minutes * 60 if active_risk_policy else window_seconds
+                user.locked_until = now + timedelta(seconds=lockout_seconds)
                 user.status = "locked"
         db.commit()
         raise HTTPException(status_code=401, detail="Email hoặc mật khẩu không chính xác.")
@@ -110,85 +128,39 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
     db.add(attempt)
     db.flush()
 
-    context: dict[str, object] = {
-        "user_id": str(user.id),
-        "device_id": str(device.id),
-        "ip_address": attempt.ip_address,
-        "user_agent": attempt.user_agent,
-        "location": None,
-        "login_time": now.isoformat(),
-    }
-    
-    failed_attempts_10m = db.scalar(
-        select(func.count()).select_from(LoginAttempt).where(
-            LoginAttempt.user_id == user.id,
-            LoginAttempt.status == "failed",
-            LoginAttempt.created_at >= now - timedelta(minutes=10),
-        )
-    ) or 0
-    active_policy = db.scalar(select(RiskPolicy).where(RiskPolicy.is_active.is_(True)).limit(1))
-    context.update({
-        "known_device": device.is_trusted or device.login_count > 1,
-        "failed_attempts_10m": min(failed_attempts_10m, 100),
-        "login_hour_utc": now.hour,
-        "challenge_duration_seconds": 0,
-    })
-    if active_policy is not None:
-        context["allow_threshold"] = float(active_policy.allow_threshold)
-        context["deny_threshold"] = float(active_policy.deny_threshold)
-        
-    try:
-        result = get_risk_engine().evaluate(context)
-    except RiskEngineUnavailable as exc:
-        db.rollback()
-        raise HTTPException(status_code=503, detail=exc.error_code) from exc
-        
-    trust_policy = db.scalar(select(DeviceTrustPolicy).where(DeviceTrustPolicy.is_active.is_(True)).limit(1))
-    trust_snapshot = calculate_device_trust(db, device, now)
-    adaptive = decide_adaptive_response(
-        trust_score=int(trust_snapshot["score"]),
-        login_risk_score=result.score,
-        current_action=result.action,
-        min_device_trust_score=trust_policy.min_device_trust_score if trust_policy else 40,
-        low_trust_action=trust_policy.low_trust_action if trust_policy else "step_up",
-        high_login_risk_threshold=float(trust_policy.high_login_risk_threshold) if trust_policy else 0.7,
-        high_risk_action=trust_policy.high_risk_action if trust_policy else "block",
+    evaluation, _v2_policy, integration = evaluate_login_risk_v2(
+        db, user=user, device=device, attempt=attempt, now=now,
+        authentication_method="password",
+        challenge_duration_seconds=None,
     )
-    if adaptive.action != result.action:
-        from dataclasses import replace
-        result = replace(result, action=adaptive.action, level="HIGH" if adaptive.action == "BLOCK" else "MEDIUM")
-        
-    context["device_trust_score"] = trust_snapshot["score"]
-    context["device_trust_confidence"] = trust_snapshot["confidence"]
-    context["adaptive_policy_triggers"] = list(adaptive.triggers)
-    context["adaptive_policy_id"] = str(trust_policy.id) if trust_policy else None
-    
-    if adaptive.triggers:
-        revoked_sessions = 0
-        if adaptive.revoke_device_sessions:
-            revoked_sessions = db.query(UserSession).filter(
-                UserSession.user_id == user.id,
-                UserSession.device_id == device.id,
-                UserSession.revoked_at.is_(None),
-            ).update({"revoked_at": now, "revoked_reason": "adaptive_security_policy"}, synchronize_session=False)
-        db.add(DeviceSecurityEvent(id=uuid4(), user_id=user.id, device_id=device.id, event_type="policy_triggered", details={"triggers": list(adaptive.triggers), "action": adaptive.action, "device_trust_score": trust_snapshot["score"], "login_risk_score": result.score, "policy_id": str(trust_policy.id) if trust_policy else None, "sessions_revoked": revoked_sessions}))
-        db.add(AuditLog(actor_id=user.id, action="adaptive_policy_triggered", entity_type="device", entity_id=str(device.id), ip_address=client_ip(request), details={"triggers": list(adaptive.triggers), "action": adaptive.action, "device_trust_score": trust_snapshot["score"], "login_risk_score": result.score, "sessions_revoked": revoked_sessions}))
-
-    active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
+    active_policy = integration["risk_policy"]
     active_policy_id = active_policy.id if active_policy else None
-    db.add(
-        RiskAssessment(
-            id=uuid4(), login_attempt_id=attempt.id, model_id=active_model_id, policy_id=active_policy_id,
-            risk_score=result.score, risk_level=result.level.lower(),
-            decision={"ALLOW": "allow", "STEP_UP": "step_up", "BLOCK": "deny"}[result.action],
-            features=context,
-            explanation={"summary": result.explanation, "engine": result.engine, "adaptive_policy_triggers": list(adaptive.triggers), "adaptive_action": adaptive.action},
-        )
-    )
-    record_device_trust(db, device, now)
+    overall_score = float(evaluation["score"])
+    mapped_level = {"LOW": "LOW", "GUARDED": "MEDIUM", "HIGH": "MEDIUM", "CRITICAL": "HIGH"}[evaluation["level"]]
+    mapped_action = {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}[evaluation["decision"]]
+    from types import SimpleNamespace
+    explanation = str(evaluation["explanation"])
+    if evaluation.get("ai_reasoning"):
+        explanation = f"{explanation} Gemini: {evaluation['ai_reasoning']}"
+    elif evaluation["ai_status"] != "SUCCESS":
+        explanation = f"{explanation} AI status: {evaluation['ai_status']}; deterministic rules continued without AI points."
+    result = SimpleNamespace(level=mapped_level, action=mapped_action, explanation=explanation, engine="HYBRID RULE + AI")
+    evaluation["effective_decision"] = evaluation["decision"]
+    result_context = {"risk_engine_v2": evaluation, "signals": evaluation["signals"]}
+    active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
+    db.add(RiskAssessment(
+        id=uuid4(), login_attempt_id=attempt.id, model_id=active_model_id, policy_id=active_policy_id,
+        v2_score_fraction=overall_score / 100,
+        risk_level={"LOW": "low", "GUARDED": "medium", "HIGH": "medium", "CRITICAL": "high"}[evaluation["level"]],
+        decision={"ALLOW": "allow", "STEP_UP": "step_up", "BLOCK": "deny"}[result.action],
+        features=result_context,
+        explanation={"summary": result.explanation, "engine": result.engine, "risk_engine_v2": evaluation},
+    ))
     attempt.status = {"ALLOW": "success", "STEP_UP": "step_up_required", "BLOCK": "blocked"}[result.action]
     attempt.completed_at = now
     db.add(AuditLog(actor_id=user.id, action="password_login_risk_evaluated", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={}))
+    if evaluation["decision"] == "MONITOR":
+        db.add(AuditLog(actor_id=user.id, action="risk_engine_v2_monitor", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": overall_score, "config_version": evaluation["config_version"]}))
 
     # --- XỬ LÝ KẾT QUẢ ---
     if result.action == "ALLOW":
@@ -197,7 +169,8 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
         set_auth_cookie(response, token, session.expires_at)
         return {
             "success": True, "user_id": str(user.id), "session_id": str(session.id), "access_token": token, "role": user.role, "requires_password_setup": False,
-            "risk_score": result.score, "risk_level": result.level, "action": result.action, "explanation": result.explanation, "engine": result.engine
+            "score": int(overall_score),
+            "risk_level": result.level, "action": result.action, "explanation": result.explanation, "engine": result.engine, "risk_v2": evaluation
         }
         
     if result.action == "STEP_UP":
@@ -222,14 +195,14 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
             SecurityAlert(
                 id=uuid4(), user_id=user.id, risk_assessment_id=assessment.id if assessment else None,
                 type="high_risk_login", severity="warning",
-                message=f"Additional Passkey verification required ({', '.join(adaptive.triggers) or 'risk policy'}): {result.explanation}",
+                message=f"Additional Passkey verification required by Risk Engine V2: {result.explanation}",
             )
         )
         db.commit()
         return {
-            "success": False, "authentication": "verified", "risk_score": result.score,
+            "success": False, "authentication": "verified", "score": int(overall_score),
             "risk_level": "MEDIUM", "action": "STEP_UP", "engine": result.engine, "step_up_required": True,
-            "manual_review_pending": False, "explanation": result.explanation,
+            "explanation": result.explanation, "risk_v2": evaluation,
             "step_up_challenge_id": str(challenge_row.id), "step_up_options": options_data,
             "message": "Complete the second Passkey verification to create a session.",
             "role": user.role, "requires_password_setup": False,
@@ -241,15 +214,72 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
         SecurityAlert(
             id=uuid4(), user_id=user.id, risk_assessment_id=assessment.id if assessment else None,
             type="high_risk_login", severity="critical",
-            message=f"Password login blocked by adaptive security policy ({', '.join(adaptive.triggers) or 'risk threshold'}): {result.explanation}",
+            message=f"Password login blocked by Risk Engine V2: {result.explanation}",
         )
     )
     db.add(AuditLog(actor_id=user.id, action="high_risk_password_login_blocked", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={}))
     db.commit()
     return {
-        "success": False, "authentication": "verified", "risk_score": result.score,
+        "success": False, "authentication": "verified", "score": int(overall_score),
         "risk_level": "HIGH", "action": "BLOCK", "engine": result.engine,
-        "explanation": result.explanation, "message": "Password verified; risk policy blocked the login.",
+        "explanation": result.explanation, "message": "Password verified; risk policy blocked the login.", "risk_v2": evaluation,
+    }
+
+
+@router.post("/password/change", summary="Set or change the authenticated user's password")
+def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    auth: AuthenticatedUser = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    require_account_schema(db)
+    locked_user = db.scalar(select(User).where(User.id == auth.user.id).with_for_update())
+    if locked_user is None:
+        raise HTTPException(status_code=401, detail="Account is unavailable")
+    extension = db.scalar(select(UserAccountExtension).where(UserAccountExtension.user_id == auth.user.id).with_for_update())
+    if extension is None:
+        extension = UserAccountExtension(user_id=auth.user.id)
+        db.add(extension)
+        db.flush()
+
+    if extension.password_hash:
+        current_password = payload.current_password.get_secret_value() if payload.current_password else ""
+        matches, _ = verify_password(extension.password_hash, current_password)
+        if not matches:
+            raise HTTPException(status_code=403, detail="CURRENT_PASSWORD_INVALID")
+        same_password, _ = verify_password(extension.password_hash, payload.new_password.get_secret_value())
+        if same_password:
+            raise HTTPException(status_code=422, detail="NEW_PASSWORD_MUST_DIFFER")
+
+    new_password = payload.new_password.get_secret_value()
+    error = password_policy_error(new_password)
+    if error:
+        raise HTTPException(status_code=422, detail=error)
+
+    first_password = not bool(extension.password_hash)
+    extension.password_hash = hash_password(new_password)
+    now = datetime.now(timezone.utc)
+    sessions_revoked = db.query(UserSession).filter(
+        UserSession.user_id == auth.user.id,
+        UserSession.id != auth.session.id,
+        UserSession.revoked_at.is_(None),
+    ).update({"revoked_at": now, "revoked_reason": "password_changed"}, synchronize_session=False)
+    db.add(AuditLog(
+        actor_id=auth.user.id,
+        action="password_set" if first_password else "password_changed",
+        entity_type="user",
+        entity_id=str(auth.user.id),
+        ip_address=client_ip(request),
+        details={"other_sessions_revoked": sessions_revoked},
+    ))
+    db.commit()
+    return {
+        "success": True,
+        "message": "Password set successfully." if first_password else "Password changed successfully.",
+        "password_was_set": first_password,
+        "requires_password_setup": False,
+        "other_sessions_revoked": sessions_revoked,
     }
 
 

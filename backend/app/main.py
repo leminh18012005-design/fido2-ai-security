@@ -12,7 +12,6 @@ from app.config import get_settings
 from app.database import engine
 from app.routers.risk import router as risk_router
 from app.routers.auth import router as auth_router
-from app.routers.tester import router as tester_router
 from app.routers.user import router as user_router
 from app.routers.admin import router as admin_router
 from app.routers.account import router as account_router
@@ -49,7 +48,6 @@ app.add_middleware(
 app.include_router(risk_router)
 app.include_router(auth_router)
 app.include_router(account_router)
-app.include_router(tester_router)
 app.include_router(user_router)
 app.include_router(admin_router)
 app.include_router(security_center_router)

@@ -31,8 +31,7 @@ from app.models.entities import (
     AuditLog,
     Credential,
     Device,
-    DeviceSecurityEvent,
-    DeviceTrustPolicy,
+    RiskEngineV2Policy,
     LoginAttempt,
     RecoveryCode,
     RiskAssessment,
@@ -58,10 +57,9 @@ from app.schemas.auth import (
     StepUpPasskeyVerifyRequest,
 )
 from app.security import AuthenticatedUser, clear_auth_cookie, create_session_token, get_current_auth, hash_secret, set_auth_cookie
-from app.services.risk_engine import RiskEngineUnavailable, get_risk_engine
 from app.services.account_schema import requires_password_setup
-from app.services.device_trust import calculate_device_trust, record_device_trust
-from app.services.adaptive_policy import decide_adaptive_response
+from app.services.login_risk_v2 import evaluate_login_risk_v2
+from app.services.risk_v2 import effective_risk_config
 from app.utils.request import client_ip
 from app.services.notifications import add_admin_system_notifications, add_notification
 
@@ -127,39 +125,73 @@ def _get_or_create_device(db: Session, user: User, request: Request, now: dateti
 
 
 def _record_failed_passkey_attempt(db: Session, user: User, request: Request, now: datetime, reason: str) -> None:
-    db.add(
-        LoginAttempt(
+    device = _get_or_create_device(db, user, request, now, count_login=False)
+    attempt = LoginAttempt(
             id=uuid4(),
             user_id=user.id,
             username_input=user.username,
             method="passkey",
             status="failed",
+            device_id=device.id,
             ip_address=client_ip(request),
             user_agent=request.headers.get("user-agent", "unknown"),
             failure_reason=reason,
             completed_at=now,
         )
-    )
+    db.add(attempt)
     user.failed_attempts += 1
     db.flush()
+    active_policy = db.scalar(select(RiskPolicy).where(RiskPolicy.is_active.is_(True)).limit(1))
+    active_v2_policy = db.scalar(select(RiskEngineV2Policy).where(RiskEngineV2Policy.is_active.is_(True)).limit(1))
+    velocity_config = effective_risk_config(active_v2_policy.config if active_v2_policy else {})
+    velocity_window = int(velocity_config["velocity_window_seconds"])
+    velocity_threshold = int(active_policy.max_failed_attempts if active_policy else velocity_config["network_failed_threshold"])
+    hard_signal = {
+        "invalid_signature": {"fido_verified": False},
+        "invalid_step_up_signature": {"fido_verified": False},
+        "challenge_expired": {"challenge_expired": True},
+        "challenge_replay": {"challenge_replayed": True},
+        "revoked_credential": {"credential_revoked": True},
+        "unknown_credential": {"credential_exists": False},
+        "invalid_user_handle": {"credential_exists": False},
+    }.get(reason)
+    if hard_signal:
+        from app.services.risk_v2 import evaluate_risk_v2
+
+        v2_policy = db.scalar(select(RiskEngineV2Policy).where(RiskEngineV2Policy.is_active.is_(True)).limit(1))
+        risk_config = effective_risk_config(v2_policy.config if v2_policy else {})
+        risk_config["ai_enabled"] = False
+        evaluation = evaluate_risk_v2(hard_signal, config=risk_config)
+        db.add(RiskAssessment(
+            id=uuid4(), login_attempt_id=attempt.id,
+            policy_id=None, v2_score_fraction=1,
+            risk_level="high", decision="deny",
+            features={"risk_engine_v2": evaluation, "signals": hard_signal},
+            explanation={"summary": evaluation["explanation"], "engine": "HYBRID RULE + AI", "risk_engine_v2": evaluation},
+        ))
+        _audit(db, user.id, "risk_engine_v2_hard_block", "login_attempt", str(attempt.id), request)
+    velocity_policy = db.scalar(select(RiskEngineV2Policy).where(RiskEngineV2Policy.is_active.is_(True)).limit(1))
+    velocity_config = effective_risk_config(velocity_policy.config if velocity_policy else {})
+    velocity_window_seconds = int(velocity_config["velocity_window_seconds"])
+    velocity_threshold = int(velocity_config["network_failed_threshold"])
     failed_attempts = db.scalar(
         select(func.count())
         .select_from(LoginAttempt)
         .where(
             LoginAttempt.user_id == user.id,
             LoginAttempt.status == "failed",
-            LoginAttempt.created_at >= now - timedelta(minutes=10),
+            LoginAttempt.created_at >= now - timedelta(seconds=velocity_window_seconds),
         )
     ) or 0
     policy = db.scalar(select(RiskPolicy).where(RiskPolicy.is_active.is_(True)).limit(1))
-    threshold = policy.max_failed_attempts if policy else 5
+    threshold = int(policy.max_failed_attempts if policy else velocity_threshold)
     existing_alert = db.scalar(
         select(SecurityAlert.id)
         .where(
             SecurityAlert.user_id == user.id,
             SecurityAlert.type == "brute_force",
             SecurityAlert.resolved_at.is_(None),
-            SecurityAlert.created_at >= now - timedelta(minutes=10),
+            SecurityAlert.created_at >= now - timedelta(seconds=velocity_window_seconds),
         )
         .limit(1)
     )
@@ -170,7 +202,7 @@ def _record_failed_passkey_attempt(db: Session, user: User, request: Request, no
                 user_id=user.id,
                 type="brute_force",
                 severity="critical",
-                message=f"Repeated failed Passkey authentication attempts detected ({failed_attempts} in 10 minutes).",
+                message=f"Repeated failed Passkey authentication attempts detected ({failed_attempts} in the configured velocity window).",
             )
         db.add(alert)
         add_notification(db, user, "Multiple failed login attempts", alert.message,
@@ -447,6 +479,23 @@ def login_options(payload: LoginOptionsRequest, request: Request, db: Session = 
         raise HTTPException(status_code=404, detail="USER_NOT_FOUND")
     if user.status != "active":
         raise HTTPException(status_code=403, detail="USER_LOCKED")
+    active_policy = db.scalar(select(RiskPolicy).where(RiskPolicy.is_active.is_(True)).limit(1))
+    now = datetime.now(timezone.utc)
+    device_risk_policy = db.scalar(select(RiskEngineV2Policy).where(RiskEngineV2Policy.is_active.is_(True)).limit(1))
+    from app.services.risk_v2 import effective_risk_config
+    v2_config = effective_risk_config(device_risk_policy.config if device_risk_policy else {})
+    velocity_window_seconds = int(v2_config["velocity_window_seconds"])
+    policy = db.scalar(select(RiskPolicy).where(RiskPolicy.is_active.is_(True)).limit(1))
+    velocity_limit = int(policy.max_failed_attempts if policy else v2_config["network_failed_threshold"])
+    failed_for_account = db.scalar(select(func.count()).select_from(LoginAttempt).where(
+        LoginAttempt.user_id == user.id,
+        LoginAttempt.status.in_(("failed", "blocked")),
+        LoginAttempt.created_at >= now - timedelta(seconds=velocity_window_seconds),
+    )) or 0
+    if failed_for_account >= velocity_limit:
+        db.add(AuditLog(actor_id=user.id, action="passkey_login_rate_limited", entity_type="user", entity_id=str(user.id), ip_address=client_ip(request), details={"window_seconds": velocity_window_seconds, "failed_attempts": int(failed_for_account), "threshold": velocity_limit}))
+        db.commit()
+        raise HTTPException(status_code=429, detail="LOGIN_RATE_LIMITED")
     credentials = db.scalars(
         select(Credential).where(Credential.user_id == user.id, Credential.status == "active")
     ).all()
@@ -498,10 +547,13 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
     )
     now = datetime.now(timezone.utc)
     if challenge is None or challenge.type != "authentication" or challenge.user_id != user.id:
+        _record_failed_passkey_attempt(db, user, request, now, "challenge_replay")
         raise HTTPException(status_code=400, detail="INVALID_CHALLENGE")
     if challenge.used_at is not None:
+        _record_failed_passkey_attempt(db, user, request, now, "challenge_replay")
         raise HTTPException(status_code=400, detail="CHALLENGE_ALREADY_USED")
     if challenge.expires_at <= now:
+        _record_failed_passkey_attempt(db, user, request, now, "challenge_expired")
         raise HTTPException(status_code=400, detail="CHALLENGE_EXPIRED")
 
     try:
@@ -517,7 +569,8 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
     )
     if credential is None:
         challenge.used_at = now
-        _record_failed_passkey_attempt(db, user, request, now, "unknown_credential")
+        revoked = db.scalar(select(Credential.id).where(Credential.user_id == user.id, Credential.credential_id == credential_id, Credential.status == "revoked"))
+        _record_failed_passkey_attempt(db, user, request, now, "revoked_credential" if revoked else "unknown_credential")
         raise HTTPException(status_code=401, detail="CREDENTIAL_REVOKED_OR_UNKNOWN")
 
     settings = get_settings()
@@ -572,100 +625,60 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
     db.add(attempt)
     db.flush()
 
-    context: dict[str, object] = {
-        "user_id": str(user.id),
-        "credential_id": credential.credential_id,
-        "device_id": str(device.id),
-        "ip_address": attempt.ip_address,
-        "user_agent": attempt.user_agent,
-        "location": None,
-        "login_time": now.isoformat(),
-    }
-    failed_attempts_10m = db.scalar(
-        select(func.count())
-        .select_from(LoginAttempt)
-        .where(
-            LoginAttempt.user_id == user.id,
-            LoginAttempt.status == "failed",
-            LoginAttempt.created_at >= now - timedelta(minutes=10),
-        )
-    ) or 0
-    active_policy = db.scalar(select(RiskPolicy).where(RiskPolicy.is_active.is_(True)).limit(1))
-    context.update(
-        {
-            "known_device": device.is_trusted or device.login_count > 1,
-            "failed_attempts_10m": min(failed_attempts_10m, 100),
-            "login_hour_utc": now.hour,
-            "challenge_duration_seconds": min(
-                max(int((now - challenge.created_at).total_seconds()), 0),
-                3600,
-            ),
-        }
-    )
-    if active_policy is not None:
-        context["allow_threshold"] = float(active_policy.allow_threshold)
-        context["deny_threshold"] = float(active_policy.deny_threshold)
     try:
-        result = get_risk_engine().evaluate(context)
-    except RiskEngineUnavailable as exc:
-        db.rollback()
-        raise HTTPException(status_code=503, detail=exc.error_code) from exc
-    trust_policy = db.scalar(select(DeviceTrustPolicy).where(DeviceTrustPolicy.is_active.is_(True)).limit(1))
-    trust_snapshot = calculate_device_trust(db, device, now)
-    adaptive = decide_adaptive_response(
-        trust_score=int(trust_snapshot["score"]),
-        login_risk_score=result.score,
-        current_action=result.action,
-        min_device_trust_score=trust_policy.min_device_trust_score if trust_policy else 40,
-        low_trust_action=trust_policy.low_trust_action if trust_policy else "step_up",
-        high_login_risk_threshold=float(trust_policy.high_login_risk_threshold) if trust_policy else 0.7,
-        high_risk_action=trust_policy.high_risk_action if trust_policy else "block",
-    )
-    if adaptive.action != result.action:
-        from dataclasses import replace
-        result = replace(result, action=adaptive.action, level="HIGH" if adaptive.action == "BLOCK" else "MEDIUM")
-    context["device_trust_score"] = trust_snapshot["score"]
-    context["device_trust_confidence"] = trust_snapshot["confidence"]
-    context["adaptive_policy_triggers"] = list(adaptive.triggers)
-    context["adaptive_policy_id"] = str(trust_policy.id) if trust_policy else None
-    if adaptive.triggers:
-        revoked_sessions = 0
-        if adaptive.revoke_device_sessions:
-            revoked_sessions = db.query(UserSession).filter(
-                UserSession.user_id == user.id,
-                UserSession.device_id == device.id,
-                UserSession.revoked_at.is_(None),
-            ).update({"revoked_at": now, "revoked_reason": "adaptive_security_policy"}, synchronize_session=False)
-        db.add(DeviceSecurityEvent(id=uuid4(), user_id=user.id, device_id=device.id, event_type="policy_triggered", details={"triggers": list(adaptive.triggers), "action": adaptive.action, "device_trust_score": trust_snapshot["score"], "login_risk_score": result.score, "policy_id": str(trust_policy.id) if trust_policy else None, "sessions_revoked": revoked_sessions}))
-        db.add(AuditLog(actor_id=user.id, action="adaptive_policy_triggered", entity_type="device", entity_id=str(device.id), ip_address=client_ip(request), details={"triggers": list(adaptive.triggers), "action": adaptive.action, "device_trust_score": trust_snapshot["score"], "login_risk_score": result.score, "sessions_revoked": revoked_sessions}))
-    active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
+        evaluation, trust_policy, integration = evaluate_login_risk_v2(
+            db, user=user, device=device, attempt=attempt, now=now,
+            authentication_method="passkey",
+            challenge_duration_seconds=int((now - challenge.created_at).total_seconds()),
+        )
+    except Exception as exc:
+        from app.services.login_risk_v2 import LoginRateLimitExceeded
+
+        if isinstance(exc, LoginRateLimitExceeded):
+            raise HTTPException(status_code=429, detail="LOGIN_RATE_LIMITED") from exc
+        raise
+    active_policy = integration["risk_policy"]
     active_policy_id = active_policy.id if active_policy else None
+    overall_score = float(evaluation["score"])
+    mapped_level = {"LOW": "LOW", "GUARDED": "MEDIUM", "HIGH": "MEDIUM", "CRITICAL": "HIGH"}[evaluation["level"]]
+    mapped_action = {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}[evaluation["decision"]]
+    from types import SimpleNamespace
+    explanation = str(evaluation["explanation"])
+    if evaluation.get("ai_reasoning"):
+        explanation = f"{explanation} Gemini: {evaluation['ai_reasoning']}"
+    elif evaluation["ai_status"] != "SUCCESS":
+        explanation = f"{explanation} AI status: {evaluation['ai_status']}; deterministic rules continued without AI points."
+    result = SimpleNamespace(level=mapped_level, action=mapped_action, explanation=explanation, engine="HYBRID RULE + AI")
+    evaluation["effective_decision"] = evaluation["decision"]
+    result_context = {"risk_engine_v2": evaluation, "signals": evaluation["signals"]}
+    active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
     db.add(
         RiskAssessment(
             id=uuid4(),
             login_attempt_id=attempt.id,
             model_id=active_model_id,
             policy_id=active_policy_id,
-            risk_score=result.score,
-            risk_level=result.level.lower(),
+            v2_score_fraction=overall_score / 100,
+            risk_level=({"LOW": "low", "GUARDED": "medium", "HIGH": "medium", "CRITICAL": "high"}[evaluation["level"]]),
             decision={"ALLOW": "allow", "STEP_UP": "step_up", "BLOCK": "deny"}[result.action],
-            features=context,
-            explanation={"summary": result.explanation, "engine": result.engine, "adaptive_policy_triggers": list(adaptive.triggers), "adaptive_action": adaptive.action},
+            features=result_context,
+            explanation={"summary": result.explanation, "engine": result.engine, "risk_engine_v2": evaluation},
         )
     )
-    record_device_trust(db, device, now)
     attempt.status = {"ALLOW": "success", "STEP_UP": "step_up_required", "BLOCK": "blocked"}[result.action]
     attempt.completed_at = now
     _audit(db, user.id, "passkey_login_risk_evaluated", "login_attempt", str(attempt.id), request)
+    if evaluation["decision"] == "MONITOR":
+        db.add(AuditLog(actor_id=user.id, action="risk_engine_v2_monitor", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": overall_score, "config_version": evaluation["config_version"]}))
 
     if result.action == "ALLOW":
         session, token = _new_session(db, user, attempt, credential, result.level, request, False)
         db.commit()
         set_auth_cookie(response, token, session.expires_at)
         return LoginVerifyResponse(
-            success=True, authentication="verified", risk_score=result.score,
-            risk_level="LOW", action="ALLOW", engine=result.engine, session_id=session.id, access_token=token,
-            explanation=result.explanation,
+            success=True, authentication="verified", score=int(overall_score),
+            risk_level=result.level, action="ALLOW", engine=result.engine, session_id=session.id, access_token=token,
+            explanation=result.explanation, risk_v2=evaluation,
             message="FIDO2 verified; risk allows login.", role=user.role,
             requires_password_setup=requires_password_setup(db, user.id),
         )
@@ -701,15 +714,14 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
                 risk_assessment_id=assessment.id if assessment else None,
                 type="high_risk_login",
                 severity="warning",
-            message=f"Additional Passkey verification required ({', '.join(adaptive.triggers) or 'risk policy'}): {result.explanation}",
+            message=f"Additional Passkey verification required by Risk Engine V2: {result.explanation}",
             )
         )
         db.commit()
         return LoginVerifyResponse(
-            success=False, authentication="verified", risk_score=result.score,
+            success=False, authentication="verified", score=int(overall_score),
             risk_level="MEDIUM", action="STEP_UP", engine=result.engine, step_up_required=True,
-            manual_review_pending=False,
-            explanation=result.explanation,
+            explanation=result.explanation, risk_v2=evaluation,
             step_up_challenge_id=challenge_row.id if challenge_row else None,
             step_up_options=options_data,
             message="Complete the second Passkey verification to create a session.",
@@ -725,15 +737,15 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
             risk_assessment_id=assessment.id if assessment else None,
             type="high_risk_login",
             severity="critical",
-            message=f"Passkey login blocked by adaptive security policy ({', '.join(adaptive.triggers) or 'risk threshold'}): {result.explanation}",
+            message=f"Passkey login blocked by Risk Engine V2: {result.explanation}",
         )
     )
     _audit(db, user.id, "high_risk_login_blocked", "login_attempt", str(attempt.id), request)
     db.commit()
     return LoginVerifyResponse(
-        success=False, authentication="verified", risk_score=result.score,
+        success=False, authentication="verified", score=int(overall_score),
         risk_level="HIGH", action="BLOCK", engine=result.engine,
-        explanation=result.explanation,
+        explanation=result.explanation, risk_v2=evaluation,
         message="FIDO2 verified; risk policy blocked the login.",
     )
 

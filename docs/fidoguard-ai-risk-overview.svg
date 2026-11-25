@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
+<title id="title">FidoGuard Risk Engine V2 — Hybrid Rule + AI</title>
+<desc id="desc">Backend deterministic rules contribute up to 95 points. Gemini anomaly analysis contributes at most 5 points and never chooses the login action. Scores map to allow, monitor, step-up, or block.</desc>
+<defs>
+  <linearGradient id="header" x2="1"><stop stop-color="#082c63"/><stop offset=".55" stop-color="#0757a5"/><stop offset="1" stop-color="#0b3471"/></linearGradient>
+  <filter id="shadow" x="-.1" y="-.1" width="1.2" height="1.2"><feDropShadow dx="0" dy="4" stdDeviation="7" flood-color="#17365c" flood-opacity=".12"/></filter>
+  <style>
+    text{font-family:"Segoe UI",Arial,sans-serif;fill:#10284a}.white{fill:#fff}.muted{fill:#536987}.title{font-size:34px;font-weight:800}.sub{font-size:17px}.heading{font-size:23px;font-weight:800}.body{font-size:18px}.small{font-size:15px}.tiny{font-size:13px}.bold{font-weight:700}.card{fill:#fff;stroke:#c5d3e5;stroke-width:1.5}.pill{font-size:15px;font-weight:700}
+  </style>
+</defs>
+<rect width="1600" height="1000" fill="#eef3f9"/>
+<rect x="24" y="22" width="1552" height="108" rx="18" fill="url(#header)"/>
+<path d="M54 50 78 40 102 50v20c0 18-10 30-24 38C64 100 54 88 54 70Z" fill="#fff"/><path d="M78 48 95 55v15c0 12-7 21-17 28Z" fill="#54aaff"/>
+<text x="126" y="76" class="white" font-size="27" font-weight="800">FidoGuard</text><text x="126" y="103" class="white small">HỆ THỐNG ĐÁNH GIÁ RỦI RO ĐĂNG NHẬP</text>
+<line x1="405" y1="44" x2="405" y2="108" stroke="#8ebbe9" stroke-width="2"/><text x="438" y="70" class="white title">RISK ENGINE V2 · HYBRID RULE + AI</text><text x="440" y="102" class="white sub">Backend chấm điểm theo luật; Gemini chỉ phân tích bất thường và đóng góp tối đa 5 điểm</text>
+<!-- left deterministic column -->
+<rect x="24" y="158" width="980" height="536" rx="18" class="card" filter="url(#shadow)"/>
+<path d="M42 158h944a18 18 0 0 1 18 18v58H24v-58a18 18 0 0 1 18-18" fill="#0b4b91"/>
+<circle cx="61" cy="194" r="18" fill="#fff" opacity=".18"/><text x="55" y="201" class="white bold">1</text><text x="92" y="190" class="white heading">LUẬT XÁC ĐỊNH · TỐI ĐA 95 ĐIỂM</text><text x="93" y="216" class="white small">Mỗi điểm có Rule ID, điều kiện, lý do và bằng chứng từ dữ liệu máy chủ</text>
+<text x="56" y="274" class="muted small bold">NHÓM TÍN HIỆU</text><text x="535" y="274" class="muted small bold">VÍ DỤ LUẬT ĐƯỢC KÍCH HOẠT</text><text x="918" y="274" class="muted small bold">TỐI ĐA</text>
+<rect x="48" y="288" width="932" height="54" rx="10" fill="#f0f5fc"/><text x="66" y="322" class="body bold">Xác thực</text><text x="535" y="322" class="body">AUTH_001 Passkey hợp lệ: 0 · lỗi chữ ký/thử thách: chặn</text><text x="930" y="322" class="body bold">20</text>
+<rect x="48" y="350" width="932" height="54" rx="10" fill="#fff"/><text x="66" y="384" class="body bold">Thiết bị</text><text x="535" y="384" class="body">DEVICE_002 thiết bị mới: +10 · nhóm có giới hạn</text><text x="930" y="384" class="body bold">20</text>
+<rect x="48" y="412" width="932" height="54" rx="10" fill="#f0f5fc"/><text x="66" y="446" class="body bold">Mạng</text><text x="535" y="446" class="body">NETWORK_002 IP mới: +5 · VPN/reputation chỉ khi có nguồn</text><text x="930" y="446" class="body bold">20</text>
+<rect x="48" y="474" width="932" height="54" rx="10" fill="#fff"/><text x="66" y="508" class="body bold">Vị trí</text><text x="535" y="508" class="body">Vị trí mới +5 · quốc gia mới +10 · impossible travel +15</text><text x="930" y="508" class="body bold">15</text>
+<rect x="48" y="536" width="932" height="54" rx="10" fill="#f0f5fc"/><text x="66" y="570" class="body bold">Hành vi</text><text x="535" y="570" class="body">3–5 lỗi +8 · 6–10 lỗi +12 · trên 10 lỗi +15</text><text x="930" y="570" class="body bold">15</text>
+<rect x="48" y="598" width="932" height="54" rx="10" fill="#fff"/><text x="66" y="632" class="body bold">Phiên</text><text x="535" y="632" class="body">SESSION_002 ngữ cảnh lạ +2 · phát lại/xâm sửa đã xác nhận: chặn</text><text x="930" y="632" class="body bold">5</text>
+<text x="56" y="677" class="small muted">Rule tương quan loại cộng trùng; mỗi nhóm bị chặn bởi category cap.</text>
+<!-- right Gemini column -->
+<rect x="1022" y="158" width="554" height="536" rx="18" class="card" filter="url(#shadow)"/>
+<path d="M1040 158h518a18 18 0 0 1 18 18v58h-554v-58a18 18 0 0 1 18-18" fill="#6236a1"/>
+<circle cx="1059" cy="194" r="18" fill="#fff" opacity=".18"/><text x="1053" y="201" class="white bold">2</text><text x="1090" y="190" class="white heading">GEMINI ANOMALY</text><text x="1090" y="216" class="white small">Phân tích phụ · tối đa 5 điểm</text>
+<text x="1056" y="276" class="body bold">Gemini xem gì?</text>
+<text x="1056" y="310" class="body">• Thiết bị đã biết hay mới</text><text x="1056" y="342" class="body">• Số lần đăng nhập thất bại</text><text x="1056" y="374" class="body">• Giờ đăng nhập UTC</text><text x="1056" y="406" class="body">• Thời gian thử thách, IP đã biết, tốc độ lỗi</text>
+<rect x="1050" y="430" width="498" height="104" rx="13" fill="#f4effc" stroke="#d8c9ee"/><text x="1072" y="463" class="body bold">Không có trọng số từng tín hiệu.</text><text x="1072" y="491" class="small">Gemini trả mức bất thường + điểm tổng 0–5,</text><text x="1072" y="515" class="small">confidence, tín hiệu đã xem và giải thích ngắn.</text>
+<text x="1056" y="570" class="body bold">NORMAL 0 · LOW 1</text><text x="1056" y="603" class="body bold">MEDIUM 2–3 · HIGH 4–5</text>
+<text x="1056" y="642" class="small muted">AI lỗi, sai schema hoặc thiếu tin cậy → 0 điểm AI; luật vẫn chạy.</text><text x="1056" y="668" class="small muted">Gemini không được phép ALLOW, STEP_UP hay BLOCK.</text>
+<!-- bottom formula and decisions -->
+<rect x="24" y="716" width="1552" height="246" rx="18" fill="#fff" stroke="#c5d3e5" stroke-width="1.5" filter="url(#shadow)"/>
+<text x="56" y="761" class="heading">3 · TỔNG ĐIỂM VÀ QUYẾT ĐỊNH DO BACKEND ÁP DỤNG</text>
+<rect x="52" y="786" width="500" height="70" rx="12" fill="#eaf2ff"/><text x="76" y="816" class="small muted">Cộng điểm luật sau category cap</text><text x="76" y="842" class="body bold">0–95 điểm</text>
+<text x="570" y="832" font-size="30" font-weight="800" fill="#627894">+</text>
+<rect x="611" y="786" width="330" height="70" rx="12" fill="#f3edfb"/><text x="635" y="816" class="small muted">Gemini anomaly</text><text x="635" y="842" class="body bold">0–5 điểm</text>
+<text x="960" y="832" font-size="30" font-weight="800" fill="#627894">=</text>
+<rect x="1000" y="786" width="532" height="70" rx="12" fill="#e7f7ef"/><text x="1024" y="816" class="small muted">Risk Score · tối đa 100</text><text x="1024" y="842" class="body bold">Risk = min(100, luật + AI)</text>
+<rect x="52" y="876" width="354" height="62" rx="12" fill="#e5f6eb"/><text x="72" y="903" class="pill" fill="#146b42">0–19 · LOW · ALLOW</text><text x="72" y="925" class="tiny">Đăng nhập được phép</text>
+<rect x="425" y="876" width="354" height="62" rx="12" fill="#fff2d9"/><text x="445" y="903" class="pill" fill="#8b5700">20–39 · GUARDED · MONITOR</text><text x="445" y="925" class="tiny">Cho đăng nhập và ghi audit</text>
+<rect x="798" y="876" width="354" height="62" rx="12" fill="#ffeadb"/><text x="818" y="903" class="pill" fill="#9a4515">40–69 · HIGH · STEP_UP</text><text x="818" y="925" class="tiny">Yêu cầu Passkey xác minh thêm</text>
+<rect x="1171" y="876" width="361" height="62" rx="12" fill="#fde8e9"/><text x="1191" y="903" class="pill" fill="#a12b36">70–100 · CRITICAL · BLOCK</text><text x="1191" y="925" class="tiny">Chặn đăng nhập</text>
+<text x="30" y="988" class="tiny muted">Telemetry chưa có (VPN, uy tín IP, vị trí...) được coi là UNKNOWN, không tự suy đoán. Admin quản lý rules, caps, ngưỡng, velocity và Gemini trong policy.</text>
+</svg>

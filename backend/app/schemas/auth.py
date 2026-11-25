@@ -82,15 +82,15 @@ class LoginVerifyRequest(BaseModel):
 class LoginVerifyResponse(BaseModel):
     success: bool
     authentication: Literal["verified"]
-    risk_score: float
+    score: int = Field(ge=0, le=100)
     risk_level: Literal["LOW", "MEDIUM", "HIGH"]
     action: Literal["ALLOW", "STEP_UP", "BLOCK"]
-    engine: Literal["GEMINI AI"] = "GEMINI AI"
+    engine: Literal["HYBRID RULE + AI"] = "HYBRID RULE + AI"
     explanation: str | None = None
+    risk_v2: dict[str, Any] | None = None
     session_id: UUID | None = None
     access_token: str | None = None
     step_up_required: bool = False
-    manual_review_pending: bool = False
     step_up_challenge_id: UUID | None = None
     step_up_options: dict[str, Any] | None = None
     message: str

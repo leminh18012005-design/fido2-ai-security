@@ -32,15 +32,14 @@ Required contract paths remain exactly:
 
 Initial admin registration uses `/auth/passkey/register/options` with `username: "admin"` and `setup_token`. Set `ADMIN_SETUP_TOKEN` in `backend/.env`. That option is accepted only until an admin passkey exists; later enrollment requires an authenticated session.
 
-## Risk and tester
+## Risk Engine V2
 
 - `POST /risk/evaluate` — evaluate and persist a pending login attempt with a linked `risk_assessment`.
 - `POST /risk/chat` — answer a user's FIDO2/security question using Gemini and up to 12 prior chat messages. Risk score, level, action and explanation can optionally be included as context; account identifiers, IP address and browser data are not sent. Configure `GEMINI_API_KEY` on the backend to enable AI replies.
-- `POST /tester/simulate` — retired; returns HTTP 410. Simulated assessment is not accepted in the production login flow.
 
-Login verification calls Gemini after FIDO2 verification. Gemini returns a score and explanation; the backend policy engine chooses the action. ALLOW creates a session, STEP_UP issues a second Passkey challenge, and BLOCK creates an alert without a session. API action `BLOCK` maps to database enum `deny`.
+Login verification evaluates Risk Engine V2 after authentication verification and returns one `score` from 0 to 100 with a `risk_v2` breakdown. Deterministic rules contribute at most 95 points; optional Gemini anomaly analysis contributes 0–5 points and cannot choose the login action. The breakdown includes category totals, triggered Rule IDs, AI status, and config version. Scores 0–19 ALLOW, 20–39 MONITOR (login proceeds and is audited), 40–69 STEP_UP, and 70–100 BLOCK; verified hard-block rules always BLOCK.
 
-Gemini receives minimized authentication signals (known-device flag, recent failed-attempt count, UTC login hour, and challenge duration). The backend adaptive policy also checks Device Trust Score and applies configured actions. Gemini unavailability fails closed with `503`; there is no mock fallback.
+Gemini receives only minimized server-derived signals (recognized-device flag, failed-attempt count, UTC login hour, and available challenge duration/IP-history signals). The backend rejects unrecognized signal names and points outside the configured level mapping. Timeout, provider error, invalid output, or low confidence contributes zero AI points and is recorded as AI status; deterministic rules still decide. Missing telemetry remains UNKNOWN and does not trigger a rule. `PATCH /admin/risk-engine-v2/config` updates validated rule points, category caps, thresholds, velocity settings, and AI settings; every change is versioned and audited.
 
 ## User security
 
@@ -59,13 +58,10 @@ All routes in this section require a valid bearer token and are scoped to the si
 - `GET /security/login-history` — recent login attempts and risk results.
 - `GET /security/alerts` — current user's alerts.
 - `PATCH /security/alerts/{alert_id}/read` — mark an alert as read.
-- `GET /security/overview` — owned devices, trust scores and lifecycle state.
+- `GET /security/overview` — owned devices, Risk Engine V2 results and lifecycle state.
 - `GET /security/devices/{device_id}` — owned Device DNA, credential/session links and activity.
 - `PATCH /security/devices/{device_id}` — rename an owned device.
-- `GET /security/devices/{device_id}/trust-score` — explainable score and evidence factors.
-- `GET /security/devices/{device_id}/trust-history` — saved score snapshots.
 - `GET /security/behavioral-analysis` and `GET /security/recommendations` — account-scoped analysis and lifecycle recommendations.
-- `GET /security/trust-graph` — account-scoped device nodes.
 - `POST /security/lockdown` — revoke owned-device or account sessions and active Passkeys.
 
 ## Admin
@@ -73,14 +69,13 @@ All routes in this section require a valid bearer token and are scoped to the si
 Every route checks `role == admin` in the backend.
 
 - `GET /admin/dashboard` — live user, passkey, session, risk and alert metrics.
-- `GET /admin/security-dashboard` — aggregated trusted, suspicious and inactive device metrics.
-- `POST /admin/security-alerts/{alert_id}/approve-device` — approve a pending Gemini MEDIUM-risk device; the user must retry Passkey login.
 - `GET /admin/users` — search/paginate users.
 - `PATCH /admin/users/{user_id}/status` — change status and revoke sessions when locked/disabled.
 - `GET /admin/risk-policies` — list policies.
 - `PATCH /admin/risk-policies/{policy_id}` — update policy fields without changing schema.
-- `GET /admin/device-trust-policies` and `PATCH /admin/device-trust-policies/{policy_id}` — manage adaptive trust and risk thresholds/actions.
-- `GET /admin/device-trust-policies/history` — immutable policy change snapshots.
+- `GET /admin/risk-engine-v2/config` and `PATCH /admin/risk-engine-v2/config` — read or update the only login scoring configuration.
+- `GET /admin/risk-engine-v2/history` — immutable Risk Engine V2 configuration snapshots.
+- `GET /admin/risk-policies` — operational login protection settings, not scoring thresholds.
 - `GET /admin/audit-logs` — paged audit events.
 - `GET /admin/risk-assessments` — recent assessments for review.
 - `POST /admin/risk-feedback` — save legitimate/fraud feedback.
