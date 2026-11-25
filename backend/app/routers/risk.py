@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
 from app.models.entities import AIModel, AuditLog, Device, LoginAttempt, RiskAssessment, RiskPolicy, SecurityAlert, User, UserSession
+from app.services.notifications import persist_security_alert
 from app.security import AuthenticatedUser, get_current_auth
 from app.utils.request import client_ip
 from app.schemas.risk import (
@@ -144,7 +145,7 @@ def evaluate_risk(payload: RiskEvaluationRequest, db: Session = Depends(get_db),
     )
     db.add(assessment)
     if result.action in {"STEP_UP", "BLOCK"}:
-        db.add(
+        persist_security_alert(db,
             SecurityAlert(
                 id=uuid4(),
                 user_id=payload.user_id,
@@ -152,7 +153,7 @@ def evaluate_risk(payload: RiskEvaluationRequest, db: Session = Depends(get_db),
                 type="high_risk_login",
                 severity="warning" if result.action == "STEP_UP" else "critical",
                 message=f"{'Additional verification required' if result.action == 'STEP_UP' else 'High-risk login blocked'}: {result.explanation}",
-            )
+            ), notify_admins=True
         )
     db.commit()
 

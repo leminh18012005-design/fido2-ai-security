@@ -4,6 +4,7 @@ import { startAuthentication, startRegistration, type PublicKeyCredentialRequest
 import axios from 'axios'
 import { api } from './api'
 import { useTranslation } from 'react-i18next'
+import { NotificationBell, NotificationCenterPage } from './NotificationCenter'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import LanguageSwitcher from './LanguageSwitcher'
 import i18n from './i18n'
@@ -572,7 +573,7 @@ function Application() {
   if (path === '/recovery') return <AppPage chatContext={chatContext} engine={riskEngine}><RecoveryPanel onBack={() => navigate('/login')} /></AppPage>
   if (path === '/admin/setup') return <AppPage chatContext={chatContext} engine={riskEngine}><AdminSetupPanel onBack={() => navigate('/login')} /></AppPage>
   if (path.startsWith('/admin/')) return <AppPage chatContext={chatContext} engine={riskEngine}><AdminConsole path={path} onNavigate={navigate} onSignOut={logout} />{successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}</AppPage>
-  if (['/dashboard', '/passkeys', '/devices', '/sessions', '/security', '/security-center', '/alerts', '/profile'].includes(path)) {
+  if (['/dashboard', '/passkeys', '/devices', '/sessions', '/security', '/security-center', '/alerts', '/profile', '/notifications'].includes(path)) {
     return <AppPage chatContext={chatContext} engine={riskEngine}><UserConsole path={path} onNavigate={navigate} onSignOut={logout} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={() => setRequiresPasswordSetup(false)} />{successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}</AppPage>
   }
 
@@ -718,7 +719,9 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
       try {
         const profileResponse = await api.get(path === '/profile' ? '/profile' : '/auth/me')
         if (alive) setProfile(profileResponse.data)
-        if (path === '/dashboard') {
+        if (path === '/notifications') {
+          if (alive) setMessage(t('notifications.subtitle'))
+        } else if (path === '/dashboard') {
           const summaryResponse = await api.get('/dashboard')
           if (alive) { setSummary(summaryResponse.data); setMessage('Your account security overview.') }
         } else if (path === '/passkeys') {
@@ -767,13 +770,14 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
     finally { setBusy(false) }
   }
 
-  const title: Record<string, string> = { '/dashboard': t('pages.accountDetails'), '/profile': t('pages.profile'), '/passkeys': t('nav.passkeys'), '/devices': t('nav.devices'), '/sessions': t('nav.sessions'), '/security': `${t('pages.loginHistory')} & ${t('pages.alerts')}`, '/security-center': t('nav.securityCenter'), '/alerts': `${t('pages.loginHistory')} & ${t('pages.alerts')}` }
-  const navItems = [['/dashboard', t('nav.dashboard')], ['/security-center', t('nav.securityCenter')], ['/profile', t('nav.profile')], ['/passkeys', t('nav.passkeys')], ['/devices', t('nav.devices')], ['/sessions', t('nav.sessions')], ['/security', t('nav.security')]] as const
+  const title: Record<string, string> = { '/dashboard': t('pages.accountDetails'), '/profile': t('pages.profile'), '/passkeys': t('nav.passkeys'), '/devices': t('nav.devices'), '/sessions': t('nav.sessions'), '/security': `${t('pages.loginHistory')} & ${t('pages.alerts')}`, '/security-center': t('nav.securityCenter'), '/alerts': `${t('pages.loginHistory')} & ${t('pages.alerts')}`, '/notifications': t('notifications.title') }
+  const navItems = [['/dashboard', t('nav.dashboard')], ['/security-center', t('nav.securityCenter')], ['/notifications', t('notifications.title')], ['/profile', t('nav.profile')], ['/passkeys', t('nav.passkeys')], ['/devices', t('nav.devices')], ['/sessions', t('nav.sessions')], ['/security', t('nav.security')]] as const
 
   return <div className="app-shell console-shell">
-    <header className="topbar"><a className="brand" href="/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><HeaderRiskBadge riskData={readLoginRiskData()} /><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> GEMINI AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
+    <header className="topbar"><a className="brand" href="/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><HeaderRiskBadge riskData={readLoginRiskData()} /><NotificationBell admin={false} onNavigate={onNavigate} /><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> GEMINI AI</span><button className="quiet-button" onClick={() => void onSignOut()}>{t('common.signOut')}</button></div></header>
     <div className="console-layout"><aside className="console-nav"><div className="section-kicker">{t('pages.account')}</div>{navItems.map(([href, label]) => <button key={href} disabled={requiresPasswordSetup && href !== '/profile'} className={path === href || (href === '/security' && path === '/alerts') ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}</aside>
       <main className="console-content"><div className="console-heading"><div><div className="section-kicker">{t('pages.console')}</div><h1>{title[path] ?? t('pages.accountDetails')}</h1><p>{profile ? `${t('pages.signedIn')} ${String(profile.display_name)} · ${String(profile.role)}` : t('pages.protections')}</p></div>{path === '/security-center' && <button className="danger-button" onClick={() => setLockdownTarget({ name: 'Entire account' })}>Emergency lockdown</button>}{path === '/passkeys' && <button className="primary-button compact" onClick={() => void addPasskey()} disabled={busy}>{t('pages.addPasskey')}</button>}{path === '/sessions' && <button className="danger-button" onClick={() => void doAction(() => api.post('/sessions/logout-all'), t('pages.logoutAll'))} disabled={busy}>{t('pages.logoutAll')}</button>}</div>
+        {path === '/notifications' && <NotificationCenterPage admin={false} />}
         {requiresPasswordSetup && <div className="password-required-banner" role="alert"><strong>Tài khoản của bạn chưa có mật khẩu!</strong><span>Hãy thiết lập mật khẩu để tiếp tục sử dụng các tính năng.</span><button onClick={() => onNavigate('/profile')}>Thiết lập ngay</button></div>}
         <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
         {path === '/dashboard' && summary && <><div className="metric-grid">{[['Passkeys', summary.passkeys], ['Devices', summary.devices], ['Active sessions', summary.active_sessions], ['Unread alerts', summary.unread_alerts]].map(([label, value]) => <div className="metric-card" key={String(label)}><span className="metric-label"><MetricIcon label={String(label)} user />{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}</div><section className="data-card"><div className="data-card-heading">Account details</div><div className="profile-row"><span>Username</span><b>{String(profile?.username ?? '')}</b></div><div className="profile-row"><span>Email</span><b>{String(profile?.email ?? '')}</b></div><div className="profile-row"><span>Account status</span><b>{String(profile?.status ?? '')}</b></div><div className="profile-row"><span>Last successful login</span><b>{String(summary.last_successful_login ?? 'No successful login recorded')}</b></div></section></>}
@@ -953,7 +957,9 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
       try {
         const profile = await api.get('/auth/me')
         if (profile.data.role !== 'admin') throw new Error('Administrator access is required')
-        if (path === '/admin/dashboard') {
+        if (path === '/admin/notifications') {
+          if (alive) setMessage(t('notifications.subtitle'))
+        } else if (path === '/admin/dashboard') {
           const [response, securityResponse] = await Promise.all([api.get('/admin/dashboard'), api.get('/admin/security-dashboard')])
           if (alive) { setDashboard({ ...response.data, device_security: securityResponse.data.devices }); setMessage('Live figures from the PostgreSQL database.') }
         } else if (path === '/admin/users') {
@@ -1022,16 +1028,18 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
     void action(() => api.post('/admin/ai-models', { name, version, algorithm: 'external-service', artifact_path: 'metadata-only', feature_schema: {}, status: 'training' }), 'Model metadata saved.')
   }
 
-  const nav = [['/admin/dashboard', t('nav.dashboard')], ['/admin/users', t('nav.users')], ['/admin/risk-policies', t('nav.policies')], ['/admin/security-policies', t('nav.deviceTrustPolicies')], ['/admin/audit-logs', t('nav.audit')], ['/admin/feedback', t('nav.feedback')], ['/admin/ai-models', t('nav.models')]] as const
+  const nav = [['/admin/dashboard', t('nav.dashboard')], ['/admin/notifications', t('notifications.title')], ['/admin/users', t('nav.users')], ['/admin/risk-policies', t('nav.policies')], ['/admin/security-policies', t('nav.deviceTrustPolicies')], ['/admin/audit-logs', t('nav.audit')], ['/admin/feedback', t('nav.feedback')], ['/admin/ai-models', t('nav.models')]] as const
+  names['/admin/notifications'] = t('notifications.title')
   const riskCounts = dashboard?.risk_distribution as Record<string, unknown> | undefined
   const userCounts = dashboard?.users as Record<string, unknown> | undefined
   const recent = dashboard?.recent_logins as Record<string, unknown>[] | undefined
   const alerts = dashboard?.recent_alerts as Record<string, unknown>[] | undefined
   const deviceSecurity = dashboard?.device_security as Record<string, number> | undefined
 
-  return <div className="app-shell console-shell"><header className="topbar"><a className="brand" href="/admin/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/admin/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><HeaderRiskBadge riskData={readLoginRiskData()} /><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> ADMIN · GEMINI AI</span><button className="quiet-button" onClick={() => void onSignOut()}>Sign out</button></div></header>
+  return <div className="app-shell console-shell"><header className="topbar"><a className="brand" href="/admin/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/admin/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><HeaderRiskBadge riskData={readLoginRiskData()} /><NotificationBell admin onNavigate={onNavigate} /><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> ADMIN · GEMINI AI</span><button className="quiet-button" onClick={() => void onSignOut()}>{t('common.signOut')}</button></div></header>
     <div className="console-layout"><aside className="console-nav"><div className="section-kicker">{t('nav.admin')}</div>{nav.map(([href, label]) => <button key={href} title={label} aria-label={label} className={path === href ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}</aside>
       <main className="console-content"><div className="console-heading"><div><div className="section-kicker">{t('pages.adminRole')}</div><h1>{names[path] ?? t('nav.admin')}</h1><p>{t('pages.adminCopy')}</p></div>{path === '/admin/ai-models' && <button className="primary-button compact" onClick={() => void createModel()} disabled={busy}>{t('pages.addModel')}</button>}</div>
+        {path === '/admin/notifications' && <NotificationCenterPage admin />}
         {path === '/admin/users' && <input className="admin-search" aria-label="Search users" placeholder="Search username, email or display name" value={search} onChange={(event) => setSearch(event.target.value)} />}
         <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
         

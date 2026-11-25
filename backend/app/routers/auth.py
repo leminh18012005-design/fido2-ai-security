@@ -63,7 +63,7 @@ from app.services.account_schema import requires_password_setup
 from app.services.device_trust import calculate_device_trust, record_device_trust
 from app.services.adaptive_policy import decide_adaptive_response
 from app.utils.request import client_ip
-from app.services.notifications import add_admin_system_notifications, add_notification
+from app.services.notifications import create_brute_force_alert, persist_security_alert
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 CHALLENGE_TTL = timedelta(minutes=5)
@@ -153,30 +153,8 @@ def _record_failed_passkey_attempt(db: Session, user: User, request: Request, no
     ) or 0
     policy = db.scalar(select(RiskPolicy).where(RiskPolicy.is_active.is_(True)).limit(1))
     threshold = policy.max_failed_attempts if policy else 5
-    existing_alert = db.scalar(
-        select(SecurityAlert.id)
-        .where(
-            SecurityAlert.user_id == user.id,
-            SecurityAlert.type == "brute_force",
-            SecurityAlert.resolved_at.is_(None),
-            SecurityAlert.created_at >= now - timedelta(minutes=10),
-        )
-        .limit(1)
-    )
-    if failed_attempts >= threshold and existing_alert is None:
-        alert_id = uuid4()
-        alert = SecurityAlert(
-                id=alert_id,
-                user_id=user.id,
-                type="brute_force",
-                severity="critical",
-                message=f"Repeated failed Passkey authentication attempts detected ({failed_attempts} in 10 minutes).",
-            )
-        db.add(alert)
-        add_notification(db, user, "Multiple failed login attempts", alert.message,
-            "REPEATED_FAILED_LOGIN", "critical", cooldown_key="REPEATED_FAILED_LOGIN")
-        add_admin_system_notifications(db, "Repeated failed login attempts", alert.message,
-            "REPEATED_FAILED_LOGIN", "critical", event_id=alert_id)
+    if failed_attempts >= threshold:
+        create_brute_force_alert(db, user, method="Passkey", failed_count=failed_attempts)
     db.commit()
 
 
@@ -374,14 +352,14 @@ def registration_verify(payload: RegisterVerifyRequest, request: Request, db: Se
     user.status = "active"
     challenge.used_at = now
     if is_additional_passkey:
-        db.add(
+        persist_security_alert(db,
             SecurityAlert(
                 id=uuid4(),
                 user_id=user.id,
                 type="passkey_added",
                 severity="info",
                 message="A new passkey was added to your account.",
-            )
+            ), notify_admins=True
         )
     recovery_code_once = None
     unused_recovery_code = db.scalar(
@@ -694,7 +672,7 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
         )
         db.add_all([challenge_row, step_challenge])
         assessment = db.scalar(select(RiskAssessment).where(RiskAssessment.login_attempt_id == attempt.id))
-        db.add(
+        persist_security_alert(db,
             SecurityAlert(
                 id=uuid4(),
                 user_id=user.id,
@@ -702,7 +680,7 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
                 type="high_risk_login",
                 severity="warning",
             message=f"Additional Passkey verification required ({', '.join(adaptive.triggers) or 'risk policy'}): {result.explanation}",
-            )
+            ), notify_admins=True
         )
         db.commit()
         return LoginVerifyResponse(
@@ -718,7 +696,7 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
         )
 
     assessment = db.scalar(select(RiskAssessment).where(RiskAssessment.login_attempt_id == attempt.id))
-    db.add(
+    persist_security_alert(db,
         SecurityAlert(
             id=uuid4(),
             user_id=user.id,
@@ -726,7 +704,7 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
             type="high_risk_login",
             severity="critical",
             message=f"Passkey login blocked by adaptive security policy ({', '.join(adaptive.triggers) or 'risk threshold'}): {result.explanation}",
-        )
+        ), notify_admins=True
     )
     _audit(db, user.id, "high_risk_login_blocked", "login_attempt", str(attempt.id), request)
     db.commit()

@@ -1,4 +1,5 @@
 from functools import lru_cache
+from email_validator import EmailNotValidError, validate_email
 from typing import Literal
 
 from pydantic import SecretStr, model_validator
@@ -26,6 +27,17 @@ class Settings(BaseSettings):
     avatar_storage_dir: str = "uploads/avatars"
     avatar_max_size_bytes: int = 5_242_880
     security_alert_email_enabled: bool = False
+    admin_alert_emails: str = ""
+    email_outbox_worker_enabled: bool = False
+    email_outbox_poll_interval_seconds: float = 5
+    email_outbox_batch_size: int = 10
+    email_outbox_concurrency: int = 5
+    email_outbox_lease_timeout_seconds: int = 120
+    email_outbox_max_attempts: int = 5
+    email_outbox_retry_base_seconds: float = 30
+    email_outbox_retry_max_seconds: float = 3600
+    email_outbox_shutdown_timeout_seconds: float = 120
+    email_smtp_timeout_seconds: float = 10
     smtp_host: str | None = None
     smtp_port: int = 587
     smtp_username: str | None = None
@@ -45,7 +57,42 @@ class Settings(BaseSettings):
             raise ValueError("AUTH_COOKIE_SECURE must be true when AUTH_COOKIE_SAMESITE=none")
         if self.avatar_max_size_bytes < 1024:
             raise ValueError("AVATAR_MAX_SIZE_BYTES must be at least 1024")
+        if self.email_outbox_poll_interval_seconds <= 0 or self.email_outbox_batch_size <= 0:
+            raise ValueError("Email outbox polling interval and batch size must be positive")
+        if self.email_outbox_batch_size > 100:
+            raise ValueError("Email outbox batch size cannot exceed 100")
+        if self.email_outbox_concurrency <= 0 or self.email_outbox_concurrency > 25:
+            raise ValueError("Email outbox concurrency must be between 1 and 25")
+        if (self.email_outbox_worker_enabled and self.smtp_host and self.smtp_from_email
+                and not 1 <= self.smtp_port <= 65535):
+            raise ValueError("SMTP port must be between 1 and 65535 when the outbox worker is enabled")
+        if self.email_outbox_worker_enabled and self.email_outbox_lease_timeout_seconds <= self.email_smtp_timeout_seconds:
+            raise ValueError("Email outbox lease timeout must exceed the SMTP timeout")
+        if self.email_outbox_max_attempts <= 0 or self.email_outbox_retry_base_seconds <= 0:
+            raise ValueError("Email outbox retry attempts and base delay must be positive")
+        if self.email_outbox_retry_max_seconds < self.email_outbox_retry_base_seconds:
+            raise ValueError("Email outbox maximum retry delay must be at least the base delay")
+        if self.email_outbox_shutdown_timeout_seconds <= 0 or self.email_smtp_timeout_seconds <= 0:
+            raise ValueError("Email outbox shutdown and SMTP timeouts must be positive")
+        if (self.email_outbox_worker_enabled
+                and self.email_outbox_shutdown_timeout_seconds < self.email_outbox_batch_size * self.email_smtp_timeout_seconds):
+            raise ValueError("Email outbox shutdown timeout must allow the current batch to drain")
         return self
+
+    @property
+    def smtp_is_configured(self) -> bool:
+        if not (self.security_alert_email_enabled and self.smtp_host and self.smtp_from_email):
+            return False
+        if not (1 <= self.smtp_port <= 65535) or any(char.isspace() for char in self.smtp_host):
+            return False
+        try:
+            validate_email(self.smtp_from_email, check_deliverability=False)
+        except EmailNotValidError:
+            return False
+        return (
+            bool(self.smtp_username) == bool(self.smtp_password)
+            and self.smtp_use_tls
+        )
 
     @property
     def allowed_origins(self) -> list[str]:

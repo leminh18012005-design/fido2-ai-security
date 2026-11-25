@@ -1,3 +1,8 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+from uuid import uuid4
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,7 +14,9 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
-from app.database import engine
+from app.database import engine, SessionLocal
+from app.services.email_outbox_worker import EmailOutboxRepository, EmailOutboxWorker
+from app.services.email_transport import SMTPTransport
 from app.routers.risk import router as risk_router
 from app.routers.auth import router as auth_router
 from app.routers.tester import router as tester_router
@@ -20,10 +27,43 @@ from app.routers.security_center import router as security_center_router
 from app.routers.notifications import router as notifications_router
 
 settings = get_settings()
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    worker = None
+    worker_task = None
+    if settings.email_outbox_worker_enabled:
+        if not settings.smtp_is_configured:
+            raise RuntimeError("EMAIL_OUTBOX_WORKER_ENABLED requires enabled security email and valid SMTP settings")
+        worker_id = str(uuid4())
+        repository = EmailOutboxRepository(SessionLocal, settings, worker_id)
+        worker = EmailOutboxWorker(repository, SMTPTransport(settings), settings)
+        worker_task = asyncio.create_task(worker.run(), name=f"email-outbox-{worker_id}")
+        logger.info("Email outbox worker started")
+    try:
+        yield
+    finally:
+        if worker is not None and worker_task is not None:
+            worker.request_stop()
+            try:
+                await asyncio.wait_for(worker_task, timeout=settings.email_outbox_shutdown_timeout_seconds)
+            except asyncio.TimeoutError:
+                logger.warning("Email outbox worker shutdown exceeded configured timeout")
+                worker_task.cancel()
+                try:
+                    await worker_task
+                except asyncio.CancelledError:
+                    pass
+
+
 app = FastAPI(
     title="FIDO2 + AI Risk Assessment",
     description="Passkey authentication with a replaceable risk engine.",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

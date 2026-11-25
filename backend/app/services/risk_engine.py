@@ -158,9 +158,33 @@ def get_risk_engine() -> RiskEngine:
 
     settings = get_settings()
     if settings.gemini_api_key is None or not settings.gemini_api_key.get_secret_value().strip():
-        logger.error("GEMINI_API_KEY is required for risk evaluation.")
-        raise RiskEngineUnavailable(
-            "GEMINI_API_KEY is required for risk evaluation.",
-            error_code="GEMINI_API_KEY_MISSING",
-        )
+        # Missing optional AI configuration must not disable authentication.
+        # The deterministic fallback uses the same minimized login signals and
+        # existing risk thresholds; unknown devices and recent failures elevate risk.
+        return LocalRiskEngine()
     return RealRiskEngine(settings.gemini_api_key.get_secret_value(), settings.gemini_model)
+
+
+class LocalRiskEngine:
+    """Conservative, deterministic risk evaluation when Gemini is unavailable."""
+
+    def evaluate(self, context: dict[str, object]) -> RiskResult:
+        score = 0.15
+        known = context.get("known_device") is True
+        if not known:
+            score += 0.35
+        failures = context.get("failed_attempts_10m", 0)
+        if isinstance(failures, (int, float)) and not isinstance(failures, bool):
+            score += min(max(failures, 0), 5) * 0.08
+        score = min(score, 1.0)
+        allow = _threshold(context.get("allow_threshold"), 0.3)
+        deny = _threshold(context.get("deny_threshold"), 0.7)
+        if allow >= deny:
+            raise RiskEngineUnavailable("Configured risk policy thresholds are invalid.")
+        if score < allow:
+            level, action = "LOW", "ALLOW"
+        elif score < deny:
+            level, action = "MEDIUM", "STEP_UP"
+        else:
+            level, action = "HIGH", "BLOCK"
+        return RiskResult(score, level, action, "Local risk fallback: assessed device familiarity and recent failed logins.", "LOCAL FALLBACK")
