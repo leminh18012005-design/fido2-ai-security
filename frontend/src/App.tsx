@@ -182,6 +182,7 @@ function AppPage({ children, chatContext, engine }: { children: React.ReactNode;
 }
 
 function RiskChatWidget({ context, engine }: { context: RiskChatContext | null; engine: 'GEMINI AI' }) {
+  const adminMode = window.location.pathname.startsWith('/admin/')
   const [open, setOpen] = useState(false)
   const [input, setInput] = useState('')
   const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([])
@@ -230,10 +231,10 @@ function RiskChatWidget({ context, engine }: { context: RiskChatContext | null; 
   if (!sessionStorage.getItem('session_token')) return null
 
   return <>
-    {!open && <button type="button" className="login-risk-chat-launcher" aria-label="Open risk assistant chat" onClick={() => setOpen(true)}>
+    {!open && <button type="button" className={`login-risk-chat-launcher${adminMode ? ' admin-chat-launcher' : ''}`} aria-label="Open risk assistant chat" onClick={() => setOpen(true)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6a7.5 7.5 0 1 1 17-3.5Z" /></svg>
     </button>}
-    {open && <aside className="login-risk-chat-widget" aria-label="Risk assessment chat">
+    {open && <aside className={`login-risk-chat-widget${adminMode ? ' admin-chat-widget' : ''}`} aria-label="Risk assessment chat">
       <div className="login-risk-chat-heading"><div><strong>Security Copilot</strong><span>{context ? `Hỗ trợ dựa trên đánh giá rủi ro · ${engine}` : `Trợ lý FIDO2 và bảo mật tài khoản · ${engine}`}</span></div><button type="button" aria-label="Close risk assistant" onClick={closeChat}>×</button></div>
       <div ref={chatLogRef} className="login-risk-chat-log" role="log" aria-live="polite">
         {messages.length === 0 && <p className="risk-chat-welcome">{context ? 'Hãy hỏi về điểm số, mức rủi ro hoặc quyết định đăng nhập.' : 'Xin chào! Hãy hỏi về FIDO2, passkey hoặc bảo mật tài khoản.'}</p>}
@@ -357,7 +358,7 @@ function Application() {
       }
       const needsSetup = Boolean(response.data.requires_password_setup)
       setRequiresPasswordSetup(needsSetup)
-      const target = needsSetup ? '/profile' : response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard'
+      const target = needsSetup ? response.data.role === 'admin' ? '/admin/profile' : '/profile' : response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard'
       window.history.replaceState({}, '', target)
       setAuthChecking(isProtectedPath(target))
       setPath(target)
@@ -385,9 +386,12 @@ function Application() {
         window.history.replaceState({}, '', '/dashboard')
         setPath('/dashboard')
         setMessage('Administrator access is required.')
-      } else if (needsSetup && path !== '/profile') {
-        window.history.replaceState({}, '', '/profile')
-        setPath('/profile')
+      } else if (needsSetup) {
+        const setupPath = response.data.role === 'admin' ? '/admin/profile' : '/profile'
+        if (path !== setupPath) {
+          window.history.replaceState({}, '', setupPath)
+          setPath(setupPath)
+        }
       }
     }).catch((error) => {
       if (!alive) return
@@ -406,14 +410,17 @@ function Application() {
   }, [activeSession, path])
 
   useEffect(() => {
-    if (requiresPasswordSetup && path !== '/profile' && path !== '/login') {
-      window.history.replaceState({}, '', '/profile')
-      setPath('/profile')
+    if (requiresPasswordSetup && path !== '/profile' && path !== '/admin/profile' && path !== '/login') {
+      const setupPath = path.startsWith('/admin/') ? '/admin/profile' : '/profile'
+      window.history.replaceState({}, '', setupPath)
+      setPath(setupPath)
     }
   }, [requiresPasswordSetup, path])
 
   function navigate(nextPath: string) {
-    if (requiresPasswordSetup && nextPath !== '/profile' && nextPath !== '/login') nextPath = '/profile'
+    if (requiresPasswordSetup && nextPath !== '/profile' && nextPath !== '/admin/profile' && nextPath !== '/login') {
+      nextPath = nextPath.startsWith('/admin/') ? '/admin/profile' : '/profile'
+    }
     window.history.pushState({}, '', nextPath)
     //setAuthChecking(isProtectedPath(nextPath))
     setPath(nextPath)
@@ -481,7 +488,7 @@ function Application() {
         setActiveSession(response.data.session_id)
         const needsSetup = Boolean(response.data.requires_password_setup)
         setRequiresPasswordSetup(needsSetup)
-        navigate(needsSetup ? '/profile' : response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard')
+        navigate(needsSetup ? response.data.role === 'admin' ? '/admin/profile' : '/profile' : response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard')
         showSuccess('Đăng nhập bằng Passkey thành công.')
       }
       if (response.data.step_up_challenge_id) setStepUpId(response.data.step_up_challenge_id)
@@ -563,7 +570,7 @@ function Application() {
       setRequiresPasswordSetup(needsSetup)
       setStepUpId('')
       setMessage('Additional verification complete. Session created.')
-      navigate(needsSetup ? '/profile' : response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard')
+      navigate(needsSetup ? response.data.role === 'admin' ? '/admin/profile' : '/profile' : response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard')
       showSuccess('Xác minh bổ sung thành công.')
     } catch (error) {
       setMessage(errorMessage(error))
@@ -598,7 +605,7 @@ function Application() {
 
   if (path === '/recovery') return <AppPage chatContext={chatContext} engine={riskEngine}><RecoveryPanel onBack={() => navigate('/login')} /></AppPage>
   if (path === '/admin/setup') return <AppPage chatContext={chatContext} engine={riskEngine}><AdminSetupPanel onBack={() => navigate('/login')} /></AppPage>
-  if (path.startsWith('/admin/')) return <AppPage chatContext={chatContext} engine={riskEngine}><AdminConsole path={path} onNavigate={navigate} onSignOut={logout} />{successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}</AppPage>
+  if (path.startsWith('/admin/')) return <AppPage chatContext={chatContext} engine={riskEngine}><AdminConsole path={path} onNavigate={navigate} onSignOut={logout} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={() => setRequiresPasswordSetup(false)} />{successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}</AppPage>
   if (['/dashboard', '/passkeys', '/devices', '/sessions', '/security', '/security-center', '/alerts', '/profile', '/notifications'].includes(path)) {
     return <AppPage chatContext={chatContext} engine={riskEngine}><UserConsole path={path} onNavigate={navigate} onSignOut={logout} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={() => setRequiresPasswordSetup(false)} />{successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}</AppPage>
   }
@@ -941,6 +948,7 @@ function SuccessDialog({ message, onClose }: { message: string; onClose: () => v
 
 function ProfileEditor({ profile, requiresPasswordSetup, onPasswordSetupComplete }: { profile: Record<string, unknown>; requiresPasswordSetup: boolean; onPasswordSetupComplete: () => void }) {
   const { t } = useTranslation()
+  const apiBaseUrl = (api.defaults.baseURL ?? '').replace(/\/$/, '')
   const [googleAvailable, setGoogleAvailable] = useState(false)
   const [securityOpen, setSecurityOpen] = useState(requiresPasswordSetup)
   const [form, setForm] = useState<Record<string, string>>(() => Object.fromEntries(['display_name','contact_email','birth_date','gender','country','city','bio','phone'].map((key) => [key, String(profile[key] ?? '')])))
@@ -977,7 +985,7 @@ function ProfileEditor({ profile, requiresPasswordSetup, onPasswordSetupComplete
     <div role="status" className="status-line">{message || t('pages.profileCopy')}</div>
     <form className="profile-form" onSubmit={(event) => void save(event)}>
       <div className="profile-avatar-row">
-        {(preview || profile.avatar_url) ? <img className="avatar-preview" src={preview || `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}${String(profile.avatar_url)}`} alt={t('pages.avatar')} /> : <div className="avatar-preview" aria-label={t('pages.noAvatar')} />}
+        {(preview || profile.avatar_url) ? <img className="avatar-preview" src={preview || `${apiBaseUrl}${String(profile.avatar_url)}`} alt={t('pages.avatar')} /> : <div className="avatar-preview" aria-label={t('pages.noAvatar')} />}
         <label>{t('pages.avatar')}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void upload(event.target.files?.[0])} /></label>
       </div>
       <fieldset className="profile-group"><legend>{t('pages.personalInfo')}</legend>
@@ -1045,9 +1053,10 @@ function DataTable({ rows, columns, renderActions, compact = false, variant = 'd
   return <div className={`table-scroll${compact ? ' table-scroll-compact' : ''}${variant === 'users' ? ' users-table' : ''}`}>{compact && <div className="table-compact-meta"><span>Recent records</span><span>{rows.length} shown</span></div>}<table><thead><tr>{columns.map((column) => <th key={column}>{i18n.exists(`pages.column_${column}`) ? t(`pages.column_${column}`) : column.replaceAll('_', ' ')}</th>)}{renderActions && <th>{t('pages.tableActions')}</th>}</tr></thead><tbody>{rows.map((row, index) => <tr key={String(row.id ?? index)}>{columns.map((column) => <td key={column} className={`${compact && ['created_at','last_seen_at','last_active_at'].includes(column) ? 'table-date-cell ' : ''}${variant === 'users' && column === 'username' ? 'users-table-username' : ''}${variant === 'users' && column === 'email' ? 'users-table-email' : ''}`}>{formatCell(column,row[column])}</td>)}{renderActions && <td className="actions-cell">{renderActions(row)}</td>}</tr>)}</tbody></table></div>
 }
 
-function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigate: (path: string) => void; onSignOut: () => Promise<void> }) {
+function AdminConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPasswordSetupComplete }: { path: string; onNavigate: (path: string) => void; onSignOut: () => Promise<void>; requiresPasswordSetup: boolean; onPasswordSetupComplete: () => void }) {
   const { t, i18n } = useTranslation()
   const [rows, setRows] = useState<Record<string, unknown>[]>([])
+  const [profile, setProfile] = useState<Record<string, unknown> | null>(null)
   const [dashboard, setDashboard] = useState<Record<string, unknown> | null>(null)
   const [message, setMessage] = useState(t('pages.loadingAdmin'))
   const [busy, setBusy] = useState(false)
@@ -1064,6 +1073,8 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
   
   const names: Record<string, string> = {
     '/admin/notifications': t('notifications.title'),
+    '/admin/profile': t('nav.profile'),
+    '/admin/passkeys': t('nav.passkeys'),
     '/admin/dashboard': t('pages.monitoring'), 
     '/admin/users': t('pages.userManagement'), 
     '/admin/risk-policies': t('nav.loginProtection'),
@@ -1080,7 +1091,14 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
       try {
         const profile = await api.get('/auth/me')
         if (profile.data.role !== 'admin') throw new Error('Administrator access is required')
-        if (path === '/admin/dashboard') {
+        if (alive) setProfile(profile.data)
+        if (path === '/admin/profile') {
+          const response = await api.get('/profile')
+          if (alive) { setProfile(response.data); setMessage(t('pages.profileCopy')) }
+        } else if (path === '/admin/passkeys') {
+          const response = await api.get('/auth/passkeys')
+          if (alive) { setRows(response.data); setMessage(`${response.data.length} passkey(s) on this administrator account.`) }
+        } else if (path === '/admin/dashboard') {
           const response = await api.get('/admin/dashboard')
           if (alive) { setDashboard(response.data); setMessage('Live figures from the PostgreSQL database.') }
         } else if (path === '/admin/notifications') {
@@ -1151,17 +1169,41 @@ function AdminConsole({ path, onNavigate, onSignOut }: { path: string; onNavigat
     void action(() => api.post('/admin/ai-models', { name, version, algorithm: 'external-service', artifact_path: 'metadata-only', feature_schema: {}, status: 'training' }), 'Model metadata saved.')
   }
 
-  const nav = [['/admin/dashboard', t('nav.dashboard')], ['/admin/notifications', t('notifications.title')], ['/admin/users', t('nav.users')], ['/admin/risk-policies', t('nav.loginProtection')], ['/admin/security-policies', t('nav.riskEngineV2')], ['/admin/audit-logs', t('nav.audit')], ['/admin/feedback', t('nav.feedback')], ['/admin/ai-models', t('nav.models')]] as const
+  async function addAdminPasskey() {
+    const environmentError = !window.isSecureContext
+      ? 'Passkeys require HTTPS on a trusted domain. localhost is secure only on this device.'
+      : !('PublicKeyCredential' in window) ? 'This browser does not expose WebAuthn. Try an updated browser that supports passkeys.' : null
+    if (environmentError) { setMessage(environmentError); return }
+    setBusy(true)
+    try {
+      const options = await api.post('/auth/passkey/add/options')
+      const credential = await startRegistration({ optionsJSON: options.data })
+      await api.post('/auth/passkey/add/verify', { user_id: profile?.id, credential })
+      setMessage('Administrator passkey registered successfully.')
+      setReload((value) => value + 1)
+    } catch (error) { setMessage(errorMessage(error)) } finally { setBusy(false) }
+  }
+
+  async function adminAction(operation: () => Promise<unknown>, success: string) {
+    setBusy(true)
+    try { await operation(); setMessage(success); setReload((value) => value + 1) }
+    catch (error) { setMessage(errorMessage(error)) }
+    finally { setBusy(false) }
+  }
+
+  const nav = [['/admin/dashboard', t('nav.dashboard')], ['/admin/notifications', t('notifications.title')], ['/admin/users', t('nav.users')], ['/admin/risk-policies', t('nav.loginProtection')], ['/admin/security-policies', t('nav.riskEngineV2')], ['/admin/audit-logs', t('nav.audit')], ['/admin/feedback', t('nav.feedback')], ['/admin/ai-models', t('nav.models')], ['/admin/profile', t('nav.profile')], ['/admin/passkeys', t('nav.passkeys')]] as const
   names['/admin/notifications'] = t('notifications.title')
   const riskCounts = dashboard?.risk_distribution as Record<string, unknown> | undefined
   const userCounts = dashboard?.users as Record<string, unknown> | undefined
   const recent = dashboard?.recent_logins as Record<string, unknown>[] | undefined
   const alerts = dashboard?.recent_alerts as Record<string, unknown>[] | undefined
 
-  return <div className="app-shell console-shell"><header className="topbar"><a className="brand" href="/admin/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/admin/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><HeaderRiskBadge riskData={readLoginRiskData()} /><NotificationBell admin onNavigate={onNavigate} /><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> ADMIN · GEMINI AI</span><button className="quiet-button" onClick={() => void onSignOut()}>{t('common.signOut')}</button></div></header>
+  return <div className="app-shell console-shell admin-console-shell"><header className="topbar"><a className="brand" href="/admin/dashboard" onClick={(event) => { event.preventDefault(); onNavigate('/admin/dashboard') }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><div className="topbar-right"><HeaderRiskBadge riskData={readLoginRiskData()} /><NotificationBell admin onNavigate={onNavigate} /><LanguageSwitcher /><ThemeSwitcher /><span className="demo-chip"><span className="pulse-dot" /> ADMIN · GEMINI AI</span><button className="quiet-button" onClick={() => void onSignOut()}>{t('common.signOut')}</button></div></header>
     <div className="console-layout"><aside className="console-nav"><div className="section-kicker">{t('nav.admin')}</div>{nav.map(([href, label]) => <button key={href} title={label} aria-label={label} className={path === href ? 'active' : ''} onClick={() => onNavigate(href)}>{label}</button>)}</aside>
       <main className="console-content"><div className="console-heading"><div><div className="section-kicker">{t('pages.adminRole')}</div><h1>{names[path] ?? t('nav.admin')}</h1><p>{t('pages.adminCopy')}</p></div>{path === '/admin/ai-models' && <button className="primary-button compact" onClick={() => void createModel()} disabled={busy}>{t('pages.addModel')}</button>}</div>
         {path === '/admin/notifications' && <NotificationCenterPage admin />}
+        {path === '/admin/profile' && profile && <ProfileEditor profile={profile} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={onPasswordSetupComplete} />}
+        {path === '/admin/passkeys' && <section className="data-card admin-passkey-card"><div className="data-card-heading">{t('nav.passkeys')}</div><p className="admin-account-copy">{t('pages.profileCopy')}</p><button className="primary-button compact" onClick={() => void addAdminPasskey()} disabled={busy}>{t('pages.addPasskey')}</button><DataTable rows={rows} columns={['nickname', 'device', 'attachment', 'device_type', 'status', 'created_at', 'last_used_at']} renderActions={(row) => <><button className="table-action" onClick={() => { const nickname = window.prompt('New passkey name', String(row.nickname ?? 'Passkey')); if (nickname) void adminAction(() => api.patch(`/auth/passkeys/${String(row.id)}`, { nickname }), 'Passkey name updated.') }}>Rename</button><button className="table-action danger-text" disabled={row.status !== 'active'} onClick={() => void adminAction(() => api.delete(`/auth/passkeys/${String(row.id)}`), 'Passkey revoked.')}>Revoke</button></>} /></section>}
         {path === '/admin/users' && <input className="admin-search" aria-label="Search users" placeholder="Search username, email or display name" value={search} onChange={(event) => setSearch(event.target.value)} />}
         <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
         

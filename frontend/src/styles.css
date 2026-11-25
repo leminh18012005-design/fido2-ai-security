@@ -426,6 +426,78 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
 .notification-pagination{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}.notification-range{color:var(--muted);font-size:11px}.notification-page-controls{display:flex;align-items:center;justify-content:flex-end;gap:5px;min-width:0}.notification-page-slot{display:flex;align-items:center;gap:5px}.notification-page-number,.notification-page-arrow{min-width:34px;height:34px;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--secondary);font-size:11px;transition:border-color .15s,color .15s,background .15s}.notification-page-number:hover:not(:disabled),.notification-page-arrow:hover:not(:disabled){border-color:var(--mint);color:var(--mint)}.notification-page-number:focus-visible,.notification-page-arrow:focus-visible{outline:2px solid var(--mint);outline-offset:2px}.notification-page-number.active{border-color:var(--mint);background:color-mix(in srgb,var(--mint) 13%,var(--surface));color:var(--ink);font-weight:800}.notification-page-number:disabled,.notification-page-arrow:disabled{opacity:.42;cursor:not-allowed}.notification-page-arrow{padding:0 12px}.notification-ellipsis{padding:0 2px;color:var(--muted);font-size:12px}
 @media(max-width:700px){.notification-pagination{align-items:flex-start;flex-direction:column}.notification-page-controls{width:100%;justify-content:flex-end;gap:3px}.notification-page-number,.notification-page-arrow{min-width:31px;height:32px;padding:0 7px}.notification-range{font-size:10px}}
 
+/* Administrator console uses a violet security-operations theme, distinct from user pages. */
+.admin-console-shell{--mint:#a995ff;--edge:rgba(169,149,255,.2);background:radial-gradient(ellipse at 92% 0%,rgba(103,80,220,.19),transparent 38%),linear-gradient(180deg,#111426 0%,#0a0d19 100%);border-inline:1px solid rgba(169,149,255,.08)}
+.admin-console-shell .brand-mark{border-color:rgba(169,149,255,.62);color:#b7a6ff;box-shadow:0 0 24px rgba(126,102,232,.2)}
+.admin-console-shell .brand-muted{color:#aaa4c6}
+.admin-console-shell .demo-chip{color:#c3b6ff;border-color:rgba(169,149,255,.3);background:rgba(128,105,231,.1)}
+.admin-console-shell .pulse-dot{background:#b4a3ff;box-shadow:0 0 10px #9b83ff}
+.admin-console-shell .console-nav .section-kicker{color:#b4a3ff}
+.admin-console-shell .console-nav button:hover,.admin-console-shell .console-nav button.active{background:rgba(116,95,213,.15);border-color:rgba(169,149,255,.24);color:#f0edff}
+.admin-console-shell .console-nav button.active{box-shadow:inset 2px 0 #ad98ff}
+.admin-console-shell .console-heading .section-kicker{color:#b4a3ff}
+.admin-console-shell .metric-card,.admin-console-shell .data-card{border-color:rgba(169,149,255,.17);background:linear-gradient(145deg,rgba(30,31,55,.96),rgba(17,19,37,.96))}
+.admin-console-shell .primary-button{background:#b6a5ff;color:#17132d}
+.admin-console-shell .table-action{color:#c3b6ff}
+.admin-account-copy{margin:-4px 0 15px;color:var(--secondary);font-size:12px}
+.admin-passkey-card>.primary-button{margin:0 0 16px}
+.light .admin-console-shell{--mint:#7058d6;--edge:#ded8f5;background:radial-gradient(ellipse at 92% 0%,rgba(137,116,229,.15),transparent 38%),linear-gradient(180deg,#f5f3ff 0%,#f6f8fc 100%);border-inline-color:#e7e2f7}
+.light .admin-console-shell .brand{color:#211c3d}
+.light .admin-console-shell .brand-muted{color:#68627d}
+.light .admin-console-shell .demo-chip{color:#5942bd;background:#ede9ff;border-color:#d8d0ff}
+.light .admin-console-shell .pulse-dot{background:#735cdb;box-shadow:0 0 8px rgba(115,92,219,.45)}
+.light .admin-console-shell .console-nav .section-kicker,.light .admin-console-shell .console-heading .section-kicker{color:#6550c0}
+.light .admin-console-shell .console-nav button:hover,.light .admin-console-shell .console-nav button.active{background:#ece9ff;border-color:#d9d2ff;color:#31265f}
+.light .admin-console-shell .metric-card,.light .admin-console-shell .data-card{border-color:#e0dcf3;background:linear-gradient(145deg,#fff,#f8f7ff)}
+.light .admin-console-shell .primary-button{background:#715bd6;color:#fff}
+.light .admin-console-shell .table-action{color:#5a45bf}
+
+/* Keep every admin surface and interaction in the violet palette. */
+.admin-console-shell{
+  --accent:#a995ff;
+  --status-positive-bg:rgba(169,149,255,.12);
+  --status-positive-fg:#c7baff;
+  --status-positive-border:rgba(169,149,255,.42);
+}
+.admin-console-shell .table-scroll-compact{border-color:rgba(169,149,255,.18);background:#151729}
+.admin-console-shell .table-scroll-compact thead th{background:#201d38;border-color:rgba(169,149,255,.17);color:#d8d0ff}
+.admin-console-shell .table-scroll-compact tbody tr:nth-child(even) td{background:rgba(169,149,255,.035)}
+.admin-console-shell .table-scroll-compact tbody tr:hover td,.admin-console-shell .table-scroll tbody tr:hover td{background:rgba(169,149,255,.11)!important}
+.admin-console-shell .table-badge.positive,.admin-console-shell .table-badge.low,.admin-console-shell .table-badge.info{border-color:rgba(169,149,255,.35);background:rgba(169,149,255,.12);color:#c7baff}
+.admin-console-shell .users-table{border-color:rgba(169,149,255,.2);background:#17182d}
+.admin-console-shell .users-table th{border-color:rgba(169,149,255,.17);background:#211e39;color:#d8d0ff}
+.admin-console-shell .users-table td{border-color:rgba(169,149,255,.14)}
+.admin-console-shell .users-table tbody tr:nth-child(even) td{background:rgba(169,149,255,.035)}
+.admin-console-shell .users-table tbody tr:hover td{background:rgba(169,149,255,.11)!important}
+.admin-console-shell .users-table .status-badge.positive{background:rgba(169,149,255,.12);border-color:rgba(169,149,255,.42);color:#c7baff}
+.admin-console-shell .admin-metric-icon.positive,.admin-console-shell .admin-metric-icon.info,.admin-console-shell .admin-metric-icon.neutral{color:#c7baff;background:rgba(169,149,255,.12)}
+.admin-console-shell .risk-metric-card:hover,.admin-console-shell .risk-metric-card.selected,.admin-console-shell .risk-metric-card:focus-visible{border-color:rgba(169,149,255,.55);box-shadow:0 0 0 3px rgba(169,149,255,.13)}
+.admin-console-shell .policy-total{background:rgba(169,149,255,.1)}
+.admin-console-shell .policy-form .policy-active input{accent-color:#a995ff}
+.admin-console-shell .table-object-details summary{color:#b9a8ff}
+.admin-console-shell .lifecycle-active{color:#c7baff;background:rgba(169,149,255,.12)}
+.admin-console-shell .admin-metric-icon.blue,.admin-console-shell .admin-metric-icon.cyan,.admin-console-shell .admin-metric-icon.violet,.admin-console-shell .admin-metric-icon.indigo{color:#c7baff;background:rgba(169,149,255,.12);border-color:rgba(169,149,255,.3)}
+.admin-console-shell button:focus-visible,.admin-console-shell a:focus-visible,.admin-console-shell input:focus-visible,.admin-console-shell select:focus-visible{outline-color:#a995ff}
+.admin-chat-launcher{border-color:#a995ff!important;background:#a995ff!important;color:#17132d!important;box-shadow:0 8px 30px rgba(126,102,232,.3)!important}
+.admin-chat-widget{border-color:rgba(169,149,255,.35)!important;background:#17182d!important}
+.admin-chat-widget .login-risk-chat-heading{border-color:rgba(169,149,255,.2)!important;background:#211e39!important}
+.admin-chat-widget .risk-chat-form input:focus{border-color:#a995ff!important;box-shadow:0 0 0 3px rgba(169,149,255,.14)!important}
+.admin-chat-widget .risk-chat-form button{background:#a995ff!important;color:#17132d!important}
+.light .admin-console-shell{--accent:#7058d6;--status-positive-bg:#f0edff;--status-positive-fg:#5942bd;--status-positive-border:#d2c9ff}
+.light .admin-console-shell .table-scroll-compact,.light .admin-console-shell .users-table{border-color:#e0daf7;background:#fff}
+.light .admin-console-shell .table-scroll-compact thead th,.light .admin-console-shell .users-table th{background:#efecff;border-color:#e0daf7;color:#493a99}
+.light .admin-console-shell .table-scroll-compact tbody tr:nth-child(even) td,.light .admin-console-shell .users-table tbody tr:nth-child(even) td{background:#faf9ff}
+.light .admin-console-shell .table-scroll-compact tbody tr:hover td,.light .admin-console-shell .table-scroll tbody tr:hover td,.light .admin-console-shell .users-table tbody tr:hover td{background:#efecff!important}
+.light .admin-console-shell .table-badge.positive,.light .admin-console-shell .table-badge.low,.light .admin-console-shell .table-badge.info,.light .admin-console-shell .users-table .status-badge.positive{border-color:#d2c9ff;background:#f0edff;color:#5942bd}
+.light .admin-console-shell .admin-metric-icon.positive,.light .admin-console-shell .admin-metric-icon.info,.light .admin-console-shell .admin-metric-icon.neutral{color:#5942bd;background:#f0edff}
+.light .admin-console-shell .policy-total{background:#f0edff}
+.light .admin-console-shell .lifecycle-active{color:#5942bd;background:#f0edff}
+.light .admin-console-shell .admin-metric-icon.blue,.light .admin-console-shell .admin-metric-icon.cyan,.light .admin-console-shell .admin-metric-icon.violet,.light .admin-console-shell .admin-metric-icon.indigo{color:#5942bd;background:#f0edff;border-color:#d2c9ff}
+.light .admin-chat-widget{background:#fff!important}
+.light .admin-chat-widget .login-risk-chat-heading{background:#f0edff!important}
+body:has(.admin-console-shell){background:radial-gradient(ellipse at 88% 4%,rgba(103,80,220,.16),transparent 35%),#0a0d19}
+.light body:has(.admin-console-shell){background:radial-gradient(ellipse at 88% 4%,rgba(137,116,229,.12),transparent 35%),#f6f5fc}
+
 .notification-bulk-toolbar{display:flex;align-items:center;gap:12px;padding:4px 0 12px;color:var(--secondary);font-size:12px}.notification-bulk-toolbar label,.notification-select{display:flex;align-items:center;gap:8px}.notification-bulk-toolbar input,.notification-select input{accent-color:var(--mint);width:16px;height:16px}.notification-delete-selected{border:1px solid color-mix(in srgb,#dc4555 45%,var(--line));border-radius:8px;padding:8px 12px;background:color-mix(in srgb,#dc4555 10%,var(--surface));color:#c83242;font-size:11px;font-weight:700}.notification-delete-selected:disabled{opacity:.55;cursor:wait}.notification-select{padding-top:4px}
 
 .notification-delete-overlay{position:fixed;inset:0;z-index:1200;display:grid;place-items:center;padding:20px;background:rgba(7,14,25,.62);backdrop-filter:blur(4px)}.notification-delete-dialog{width:min(100%,440px);padding:28px;border:1px solid var(--line);border-radius:18px;background:var(--surface);color:var(--ink);box-shadow:0 24px 80px rgba(0,0,0,.3);text-align:center}.notification-delete-icon{width:48px;height:48px;margin:0 auto 15px;display:grid;place-items:center;border-radius:15px;background:color-mix(in srgb,#dc4555 13%,var(--surface));color:#d33c4d}.notification-delete-dialog h2{margin:0 0 12px;font-size:19px;letter-spacing:-.02em}.notification-delete-message{margin:0;color:var(--secondary);font-size:14px;line-height:1.55}.notification-delete-description{margin:8px 0 0;color:var(--muted);font-size:12px}.notification-delete-error{margin:12px 0 0;color:#c83242;font-size:12px}.notification-delete-actions{display:flex;justify-content:center;gap:10px;margin-top:24px}.notification-delete-cancel,.notification-delete-confirm{min-width:125px;padding:10px 15px;border:1px solid var(--line);border-radius:9px;font-size:12px;font-weight:700}.notification-delete-cancel{background:var(--raised);color:var(--secondary)}.notification-delete-confirm{border-color:#c83242;background:#c83242;color:white}.notification-delete-cancel:disabled,.notification-delete-confirm:disabled{opacity:.55;cursor:wait}@media(max-width:480px){.notification-delete-dialog{padding:23px 18px}.notification-delete-actions{flex-direction:column-reverse}.notification-delete-cancel,.notification-delete-confirm{width:100%}}
