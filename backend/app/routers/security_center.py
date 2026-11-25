@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models.entities import AuditLog, Credential, Device, DeviceSecurityEvent, LoginAttempt, RiskAssessment, RiskEngineV2Policy, RiskPolicy, SecurityAlert, UserSession
+from app.services.notifications import persist_security_alert
 from app.security import AuthenticatedUser, clear_auth_cookie, get_current_auth
 from app.schemas.admin import LockdownRequest
 from app.utils.request import client_ip
@@ -149,7 +150,7 @@ def emergency_lockdown(payload: LockdownRequest, request: Request, response: Res
         session.revoked_reason = "emergency_lockdown"
     for device in devices:
         db.add(DeviceSecurityEvent(id=uuid4(), user_id=auth.user.id, device_id=device.id, event_type="emergency_lockdown", details={"scope": payload.scope, "reason": payload.reason}))
-    db.add(SecurityAlert(id=uuid4(), user_id=auth.user.id, type="account_locked", severity="critical", message=f"Emergency {payload.scope} lockdown completed."))
+    persist_security_alert(db, SecurityAlert(id=uuid4(), user_id=auth.user.id, type="account_locked", severity="critical", message=f"Emergency {payload.scope} lockdown completed."), notify_admins=False)
     db.add(AuditLog(actor_id=auth.user.id, action="emergency_lockdown", entity_type="device" if payload.scope == "device" else "user", entity_id=str(payload.device_id) if payload.device_id else str(auth.user.id), ip_address=client_ip(request), details={"scope": payload.scope, "device_ids": [str(value) for value in device_ids], "sessions_revoked": len(sessions), "credentials_revoked": len(credentials), "reason": payload.reason}))
     db.commit()
     if payload.scope == "account" or auth.session.device_id in device_ids:

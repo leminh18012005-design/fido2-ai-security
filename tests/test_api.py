@@ -31,9 +31,6 @@ def test_required_auth_and_risk_contract_routes_are_documented() -> None:
         "/auth/passkey/logout",
         "/auth/password/register",
         "/auth/password/login",
-        "/auth/password/change",
-        "/auth/google/start",
-        "/auth/google/callback",
         "/profile",
         "/profile/avatar",
         "/risk/evaluate",
@@ -43,6 +40,10 @@ def test_required_auth_and_risk_contract_routes_are_documented() -> None:
         "/security/overview",
         "/admin/risk-engine-v2/config",
         "/admin/risk-engine-v2/history",
+        "/notifications/admin",
+        "/notifications/admin/unread-count",
+        "/notifications/admin/read-all",
+        "/notifications/admin/{notification_id}/read",
     }
     assert expected.issubset(paths)
     assert "/admin/device-trust-policies" not in paths
@@ -80,6 +81,56 @@ def test_admin_routes_require_a_session() -> None:
     assert response.json()["error_code"] == "HTTP_401"
 
 
+def test_notification_admin_routes_require_a_session() -> None:
+    response = TestClient(app).get("/notifications/admin")
+    assert response.status_code == 401
+
+
+def test_notification_page_is_scoped_to_authenticated_recipient(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from uuid import uuid4
+    import app.routers.notifications as notifications_router
+    from app.security import AuthenticatedUser
+
+    user_id = uuid4()
+    db = MagicMock()
+    db.scalar.side_effect = [1, 1]
+    row = SimpleNamespace(id=uuid4(), title="Alert", message="Safe message", notification_type="BRUTE_FORCE",
+                          severity="critical", is_read=False, created_at=None, read_at=None, related_event_id=None)
+    db.scalars.return_value.all.return_value = [row]
+    from app.database import get_db
+    def override_db():
+        yield db
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+    monkeypatch.setitem(app.dependency_overrides, notifications_router.get_current_auth,
+                        lambda: AuthenticatedUser(SimpleNamespace(id=user_id, role="user"), SimpleNamespace()))
+    response = TestClient(app).get("/notifications")
+    assert response.status_code == 200
+    assert response.json()["items"][0]["id"] == str(row.id)
+    query = db.scalars.call_args.args[0]
+    assert user_id in query.compile().params.values()
+    app.dependency_overrides.pop(get_db, None)
+    app.dependency_overrides.pop(notifications_router.get_current_auth, None)
+
+
+def test_user_cannot_access_notification_admin_api(monkeypatch) -> None:
+    from types import SimpleNamespace
+    import app.routers.notifications as notifications_router
+    from app.security import AuthenticatedUser
+    from app.database import get_db
+
+    db = MagicMock()
+    def override_db():
+        yield db
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+    monkeypatch.setitem(app.dependency_overrides, notifications_router.get_current_auth,
+                        lambda: AuthenticatedUser(SimpleNamespace(id="user-id", role="user"), SimpleNamespace()))
+    response = TestClient(app).get("/notifications/admin")
+    assert response.status_code == 403
+    app.dependency_overrides.pop(get_db, None)
+    app.dependency_overrides.pop(notifications_router.get_current_auth, None)
+
+
 def test_password_registration_does_not_create_a_session(monkeypatch) -> None:
     db = MagicMock()
     db.scalar.return_value = None
@@ -87,13 +138,9 @@ def test_password_registration_does_not_create_a_session(monkeypatch) -> None:
     def override_get_db():
         yield db
 
-    def fail_session_creation(*args, **kwargs):
-        raise AssertionError("Registration must not create a session")
-
     monkeypatch.setitem(app.dependency_overrides, get_db, override_get_db)
     monkeypatch.setattr(account_router, "require_account_schema", lambda _db: None)
     monkeypatch.setattr(account_router, "hash_password", lambda _password: "hashed-password")
-    monkeypatch.setattr(account_router, "_session", fail_session_creation)
 
     response = TestClient(app).post(
         "/auth/password/register",

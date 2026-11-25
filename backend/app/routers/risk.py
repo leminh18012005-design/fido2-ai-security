@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
 from app.models.entities import AIModel, AuditLog, Device, LoginAttempt, RiskAssessment, RiskPolicy, SecurityAlert, User, UserSession
+from app.services.notifications import persist_security_alert
 from app.security import AuthenticatedUser, get_current_auth
 from app.utils.request import client_ip
 from app.schemas.risk import (
@@ -137,11 +138,16 @@ def evaluate_risk(payload: RiskEvaluationRequest, request: Request, db: Session 
     db.add(assessment)
     db.add(AuditLog(actor_id=auth.user.id, action="risk_engine_v2_evaluated", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": score, "decision": evaluation["decision"], "ai_status": evaluation["ai_status"], "config_version": evaluation["config_version"]}))
     if action in {"STEP_UP", "BLOCK"}:
-        db.add(SecurityAlert(
-            id=uuid4(), user_id=payload.user_id, risk_assessment_id=assessment.id,
-            type="high_risk_login", severity="warning" if action == "STEP_UP" else "critical",
-            message=f"{'Additional verification required' if action == 'STEP_UP' else 'High-risk login blocked'}: {explanation}",
-        ))
+        persist_security_alert(db,
+            SecurityAlert(
+                id=uuid4(),
+                user_id=payload.user_id,
+                risk_assessment_id=assessment.id,
+                type="high_risk_login",
+                severity="warning" if action == "STEP_UP" else "critical",
+                message=f"{'Additional verification required' if action == 'STEP_UP' else 'High-risk login blocked'} by Risk Engine V2: {explanation}",
+            ), notify_admins=True
+        )
     db.commit()
     return RiskEvaluationResponse(
         score=score, risk_level=level, action=action,

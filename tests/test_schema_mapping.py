@@ -18,7 +18,10 @@ def test_sqlalchemy_models_match_all_ddl_tables_and_columns() -> None:
     trust_migration = (ROOT / "database" / "migrations" / "20261107_01_device_trust.sql").read_text(encoding="utf-8")
     adaptive_migration = (ROOT / "database" / "migrations" / "20261108_01_adaptive_security.sql").read_text(encoding="utf-8")
     v2_migration = (ROOT / "database" / "migrations" / "20261126_01_risk_engine_v2_policy.sql").read_text(encoding="utf-8")
+    notifications_migration = (ROOT / "database" / "migrations" / "20261115_01_notifications.sql").read_text(encoding="utf-8")
+    email_outbox_migration = (ROOT / "database" / "migrations" / "20261119_01_email_outbox.sql").read_text(encoding="utf-8")
     sql += "\n" + migration + "\n" + trust_migration + "\n" + adaptive_migration + "\n" + v2_migration
+    sql += "\n" + notifications_migration + "\n" + email_outbox_migration
     declared: dict[str, set[str]] = {}
     for table, body in re.findall(r"CREATE TABLE\s+(?:IF NOT EXISTS\s+)?(\w+)\s*\((.*?)\n\);", sql, flags=re.I | re.S):
         columns = set()

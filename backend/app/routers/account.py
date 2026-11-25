@@ -4,7 +4,7 @@ import json
 from uuid import uuid4
 
 from authlib.integrations.starlette_client import OAuth
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -24,6 +24,7 @@ from app.services.account_schema import account_schema_ready, require_account_sc
 from app.services.passwords import hash_password, password_policy_error, verify_password
 from app.services.login_risk_v2 import evaluate_login_risk_v2
 from app.utils.request import client_ip
+from app.services.notifications import create_brute_force_alert, persist_security_alert
 
 # Import các hàm dùng chung từ auth.py
 from app.routers.auth import _get_or_create_device, _new_session
@@ -68,7 +69,8 @@ def password_register(payload: PasswordRegisterRequest, db: Session = Depends(ge
 
 
 @router.post("/password/login")
-def password_login(payload: PasswordLoginRequest, request: Request, response: Response, db: Session = Depends(get_db)) -> dict[str, object]:
+def password_login(payload: PasswordLoginRequest, request: Request, response: Response,
+                   background_tasks: BackgroundTasks, db: Session = Depends(get_db)) -> dict[str, object]:
     require_account_schema(db)
     active_risk_policy = db.scalar(select(RiskPolicy).where(RiskPolicy.is_active.is_(True)).limit(1))
     from app.models.entities import RiskEngineV2Policy
@@ -111,6 +113,21 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
                 lockout_seconds = active_risk_policy.lockout_minutes * 60 if active_risk_policy else window_seconds
                 user.locked_until = now + timedelta(seconds=lockout_seconds)
                 user.status = "locked"
+                # Failed credentials remain indistinguishable to the caller. Alert/email
+                # work is staged with this failed-login transaction.
+                try:
+                    create_brute_force_alert(db, user, method="password", failed_count=user.failed_attempts,
+                                             email_tasks=background_tasks)
+                except Exception:
+                    db.rollback()
+                    # Preserve the existing failed-login response even if alerting fails.
+                    db.add(LoginAttempt(id=uuid4(), user_id=user.id, username_input=identifier[:255], method="password",
+                                        status="failed", ip_address=client_ip(request),
+                                        user_agent=request.headers.get("user-agent", "unknown"),
+                                        failure_reason="invalid_credentials", completed_at=now))
+                    user.failed_attempts = 5
+                    user.locked_until = now + timedelta(minutes=15)
+                    user.status = "locked"
         db.commit()
         raise HTTPException(status_code=401, detail="Email hoặc mật khẩu không chính xác.")
     user.failed_attempts = 0
@@ -191,12 +208,12 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
         )
         db.add_all([challenge_row, step_challenge])
         assessment = db.scalar(select(RiskAssessment).where(RiskAssessment.login_attempt_id == attempt.id))
-        db.add(
+        persist_security_alert(db,
             SecurityAlert(
                 id=uuid4(), user_id=user.id, risk_assessment_id=assessment.id if assessment else None,
                 type="high_risk_login", severity="warning",
                 message=f"Additional Passkey verification required by Risk Engine V2: {result.explanation}",
-            )
+            ), notify_admins=True
         )
         db.commit()
         return {
@@ -210,12 +227,12 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
         
     # BLOCK
     assessment = db.scalar(select(RiskAssessment).where(RiskAssessment.login_attempt_id == attempt.id))
-    db.add(
+    persist_security_alert(db,
         SecurityAlert(
             id=uuid4(), user_id=user.id, risk_assessment_id=assessment.id if assessment else None,
             type="high_risk_login", severity="critical",
             message=f"Password login blocked by Risk Engine V2: {result.explanation}",
-        )
+        ), notify_admins=True
     )
     db.add(AuditLog(actor_id=user.id, action="high_risk_password_login_blocked", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={}))
     db.commit()

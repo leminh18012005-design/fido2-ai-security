@@ -18,6 +18,7 @@ from app.models.entities import (
     SecurityAlert,
     UserSession,
 )
+from app.services.notifications import persist_security_alert
 from app.security import AuthenticatedUser, get_current_auth
 from app.utils.request import client_ip
 from app.models.entities import UserAccountExtension
@@ -221,7 +222,7 @@ def revoke_passkey(credential_id: UUID, request: Request, auth: AuthenticatedUse
         raise HTTPException(status_code=409, detail="Register another passkey before revoking the last one")
     row.status = "revoked"
     row.revoked_at = datetime.now(timezone.utc)
-    db.add(SecurityAlert(id=uuid4(), user_id=auth.user.id, type="passkey_revoked", severity="warning", message="A passkey was revoked."))
+    persist_security_alert(db, SecurityAlert(id=uuid4(), user_id=auth.user.id, type="passkey_revoked", severity="warning", message="A passkey was revoked."), notify_admins=False)
     _audit(db, auth.user.id, "passkey_revoked", "credential", str(row.id), request)
     db.commit()
     return {"success": True, "message": "Passkey revoked"}
