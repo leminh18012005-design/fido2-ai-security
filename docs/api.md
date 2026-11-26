@@ -35,7 +35,7 @@ Initial admin registration uses `/auth/passkey/register/options` with `username:
 ## Risk Engine V2
 
 - `POST /risk/evaluate` — evaluate and persist a pending login attempt with a linked `risk_assessment`.
-- `POST /risk/chat` — answer a user's FIDO2/security question using Gemini and up to 12 prior chat messages. Risk score, level, action and explanation can optionally be included as context; account identifiers, IP address and browser data are not sent. Configure `GEMINI_API_KEY` on the backend to enable AI replies.
+- `POST /risk/chat` — answer a user's FIDO2/security question using Gemini and up to 12 prior chat messages. Before each reply, the backend queries a bounded security snapshot scoped to the authenticated user's own account: account status, Passkey counts, device count, recent sessions, real login attempts/risk results, and security-alert summaries. Admin role does not broaden this chat scope. Passwords, credential material, recovery codes, tokens, usernames/emails, raw IP addresses, and browser/user-agent data are not sent. Risk score, level, action and explanation from the latest real assessment are also supplied when available. Configure `GEMINI_API_KEY` on the backend to enable AI replies.
 
 Login verification evaluates Risk Engine V2 after authentication verification and returns one `score` from 0 to 100 with a `risk_v2` breakdown. Deterministic rules contribute at most 95 points; optional Gemini anomaly analysis contributes 0–5 points and cannot choose the login action. The breakdown includes category totals, triggered Rule IDs, AI status, and config version. Scores 0–19 ALLOW, 20–39 MONITOR (login proceeds and is audited), 40–69 STEP_UP, and 70–100 BLOCK; verified hard-block rules always BLOCK.
 

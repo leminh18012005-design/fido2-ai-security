@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.models.entities import AIModel, AuditLog, Device, LoginAttempt, RiskAssessment, RiskPolicy, SecurityAlert, User, UserSession
+from app.models.entities import AIModel, AuditLog, Credential, Device, LoginAttempt, RiskAssessment, RiskPolicy, SecurityAlert, UserSession
 from app.services.notifications import persist_security_alert
 from app.security import AuthenticatedUser, get_current_auth
 from app.utils.request import client_ip
@@ -41,11 +41,30 @@ def risk_chat(payload: RiskChatRequest, request: Request, auth: AuthenticatedUse
     if not api_key:
         raise HTTPException(status_code=503, detail="GEMINI_API_KEY_MISSING")
     try:
-        latest = db.scalar(
-            select(RiskAssessment).join(LoginAttempt).where(LoginAttempt.user_id == auth.user.id, RiskAssessment.explanation["risk_engine_v2"].is_not(None))
-            .order_by(RiskAssessment.created_at.desc()).limit(1)
-        )
-        latest_v2 = ((latest.explanation or {}).get("risk_engine_v2") if latest else None) or {}
+        user_id = auth.user.id
+        now = datetime.now(timezone.utc)
+        login_rows = db.execute(
+            select(LoginAttempt, RiskAssessment)
+            .outerjoin(RiskAssessment, RiskAssessment.login_attempt_id == LoginAttempt.id)
+            .where(LoginAttempt.user_id == user_id, LoginAttempt.is_simulated.is_(False))
+            .order_by(LoginAttempt.created_at.desc())
+            .limit(10)
+        ).all()
+        recent_logins = []
+        latest_v2 = {}
+        for attempt, assessment in login_rows:
+            risk_v2 = ((assessment.explanation or {}).get("risk_engine_v2") if assessment else None) or {}
+            if not latest_v2 and risk_v2:
+                latest_v2 = risk_v2
+            recent_logins.append({
+                "at": attempt.created_at.isoformat(),
+                "method": attempt.method,
+                "status": attempt.status,
+                "risk_score": risk_v2.get("score"),
+                "risk_level": risk_v2.get("level"),
+                "decision": risk_v2.get("decision"),
+            })
+
         grounded = payload.model_copy(update={
             "score": latest_v2.get("score"),
             "risk_level": {"LOW": "LOW", "GUARDED": "MEDIUM", "HIGH": "MEDIUM", "CRITICAL": "HIGH"}.get(latest_v2.get("level")),
@@ -53,21 +72,84 @@ def risk_chat(payload: RiskChatRequest, request: Request, auth: AuthenticatedUse
             "explanation": latest_v2.get("explanation", "Latest Risk Engine V2 assessment") if latest_v2 else None,
             "engine": "HYBRID RULE + AI" if latest_v2 else None,
         })
-        counts = {
-            "devices": db.scalar(select(func.count()).select_from(Device).where(Device.user_id == auth.user.id)) or 0,
-            "active_sessions": db.scalar(select(func.count()).select_from(UserSession).where(UserSession.user_id == auth.user.id, UserSession.revoked_at.is_(None))) or 0,
+        credential_counts = {
+            str(status): int(count)
+            for status, count in db.execute(
+                select(Credential.status, func.count())
+                .where(Credential.user_id == user_id)
+                .group_by(Credential.status)
+            ).all()
         }
-        if auth.user.role == "admin":
-            counts["scope"] = "authorized_admin_aggregate"
-            counts["total_users"] = db.scalar(select(func.count()).select_from(User)) or 0
-            counts["total_assessments"] = db.scalar(select(func.count()).select_from(RiskAssessment)) or 0
-            counts["risk_level_counts"] = {
-                level: db.scalar(select(func.count()).select_from(RiskAssessment).where(RiskAssessment.risk_level == level)) or 0
-                for level in ("low", "medium", "high")
-            }
+        device_count = db.scalar(
+            select(func.count()).select_from(Device).where(Device.user_id == user_id)
+        ) or 0
+        active_session_count = db.scalar(
+            select(func.count()).select_from(UserSession).where(
+                UserSession.user_id == user_id,
+                UserSession.revoked_at.is_(None),
+                UserSession.expires_at > now,
+            )
+        ) or 0
+        recent_sessions = db.scalars(
+            select(UserSession)
+            .where(UserSession.user_id == user_id)
+            .order_by(UserSession.created_at.desc())
+            .limit(5)
+        ).all()
+        unread_alert_count = db.scalar(
+            select(func.count()).select_from(SecurityAlert).where(
+                SecurityAlert.user_id == user_id,
+                SecurityAlert.is_read.is_(False),
+            )
+        ) or 0
+        recent_alerts = db.scalars(
+            select(SecurityAlert)
+            .where(SecurityAlert.user_id == user_id)
+            .order_by(SecurityAlert.created_at.desc())
+            .limit(5)
+        ).all()
+        account_context = {
+            "scope": "authenticated_account_only",
+            "account": {
+                "role": auth.user.role,
+                "status": auth.user.status,
+                "email_verified": auth.user.email_verified,
+            },
+            "passkeys": credential_counts,
+            "devices": {"count": int(device_count)},
+            "sessions": {
+                "active_count": int(active_session_count),
+                "recent": [
+                    {
+                        "current": session.id == auth.session.id,
+                        "active": session.revoked_at is None and session.expires_at > now,
+                        "risk_level": session.risk_level,
+                        "step_up_completed": session.step_up_completed,
+                        "created_at": session.created_at.isoformat(),
+                        "last_active_at": session.last_active_at.isoformat(),
+                        "expires_at": session.expires_at.isoformat(),
+                    }
+                    for session in recent_sessions
+                ],
+            },
+            "recent_login_activity": recent_logins,
+            "security_alerts": {
+                "unread_count": int(unread_alert_count),
+                "recent": [
+                    {
+                        "type": alert.type,
+                        "severity": alert.severity,
+                        "read": alert.is_read,
+                        "created_at": alert.created_at.isoformat(),
+                    }
+                    for alert in recent_alerts
+                ],
+            },
+        }
         grounded.history = list(grounded.history)
-        grounded.question = f"Account security context (backend verified): {json.dumps(counts)}. User question: {payload.question}"
-        answer = GeminiRiskChat(api_key, settings.gemini_model).answer(grounded)
+        answer = GeminiRiskChat(api_key, settings.gemini_model).answer(
+            grounded, account_context=account_context
+        )
     except RiskChatUnavailable as exc:
         raise HTTPException(status_code=503, detail=exc.error_code) from exc
     db.add(AuditLog(actor_id=auth.user.id, action="ai_recommendation_generated", entity_type="security_copilot", entity_id=None, ip_address=client_ip(request), details={"provider": "gemini"}))

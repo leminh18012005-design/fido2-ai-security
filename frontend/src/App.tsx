@@ -194,7 +194,7 @@ function RiskChatWidget({ context, engine }: { context: RiskChatContext | null; 
     if (open && chatLogRef.current) {
       chatLogRef.current.scrollTop = chatLogRef.current.scrollHeight
     }
-  }, [messages, thinking, open])
+  }, [messages, open])
 
   async function sendMessage(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -1149,7 +1149,7 @@ function AdminConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPa
 
     const question = riskChatInput.trim()
     const history = riskChatMessages.slice(-12)
-    const contextQuestion = `For the selected ${selectedRiskLevel} risk group in the admin security dashboard, answer using your backend verified admin telemetry. ${question}`
+    const contextQuestion = `Answer using only my own authenticated account context. Do not infer data about other accounts or the selected ${selectedRiskLevel} risk group. User question: ${question}`
     setRiskChatMessages((messages) => [...messages, { role: 'user', text: question }])
     setRiskChatInput('')
     setRiskDetailsLoading(true)

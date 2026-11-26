@@ -3,6 +3,7 @@ import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -51,15 +52,25 @@ def test_gemini_chat_answers_question_with_assessment_and_conversation(monkeypat
         explanation="New device needs additional verification.",
         engine="HYBRID RULE + AI",
     )
+    account_context = {
+        "scope": "authenticated_account_only",
+        "devices": {"count": 2},
+        "recent_login_activity": [{"method": "passkey", "status": "success"}],
+    }
 
-    answer = GeminiRiskChat("test-api-key", "test-model").answer(payload)
+    answer = GeminiRiskChat("test-api-key", "test-model").answer(
+        payload, account_context=account_context
+    )
 
     assert answer == "Đây là câu trả lời tự nhiên."
     request, timeout = sent_requests[0]
     request_body = json.loads(request.data)
+    system_instruction = request_body["systemInstruction"]["parts"][0]["text"]
     assert request.get_header("X-goog-api-key") == "test-api-key"
     assert timeout == 15
-    assert "assessment context" in request_body["systemInstruction"]["parts"][0]["text"].lower()
+    assert "assessment context" in system_instruction.lower()
+    assert json.dumps(account_context, ensure_ascii=False, separators=(",", ":")) in system_instruction
+    assert "admin role does not expand this chat's data scope" in system_instruction
     assert request_body["contents"] == [
         {"role": "user", "parts": [{"text": "Điểm rủi ro là bao nhiêu?"}]},
         {"role": "model", "parts": [{"text": "Điểm rủi ro là 61%."}]},
@@ -134,13 +145,15 @@ def test_gemini_chat_supports_general_security_questions_without_assessment(monk
     instruction = request_bodies[0]["systemInstruction"]["parts"][0]["text"]
     assert "No specific risk assessment is attached" in instruction
     assert "Do not answer an app-usage question with a generic description" in instruction
-    assert "password registration creates the account but does not sign the user in" in instruction
-    assert "username or email and password" in instruction
-    assert "Overview shows the signed-in account's passkey, device, active-session" in instruction
-    assert "cannot revoke their last active passkey" in instruction
-    assert "Risk simulation has been removed" in instruction
-    assert "AI models lists/adds model metadata only" in instruction
-    assert "does not itself retrain a model" in instruction
+    assert "Password registration creates an account but does not sign in" in instruction
+    assert "registered username or email" in instruction
+    assert "Overview shows the signed-in user's Passkey, device, active-session" in instruction
+    assert "last active Passkey cannot be revoked" in instruction
+    assert "Behavioral Analysis summarizes up to 500 recent real login records" in instruction
+    assert "Tester simulation remains available for mock scenarios only" in instruction
+    assert "Login Protection is separate" in instruction
+    assert "AI Models lists or registers model metadata only" in instruction
+    assert "does not retrain a model" in instruction
 
 
 @pytest.mark.parametrize(
@@ -179,3 +192,89 @@ def test_risk_chat_requires_auth_and_reports_missing_gemini_configuration(monkey
         )
     assert error.value.status_code == 503
     assert error.value.detail == "GEMINI_API_KEY_MISSING"
+
+
+def test_risk_chat_loads_only_authenticated_account_context(monkeypatch) -> None:
+    import app.routers.risk as risk_router
+
+    user_id = uuid4()
+    session_id = uuid4()
+    captured_contexts = []
+
+    class FakeDB:
+        statements = []
+
+        def execute(self, statement):
+            self.statements.append(statement)
+            return SimpleNamespace(all=lambda: [])
+
+        def scalar(self, statement):
+            self.statements.append(statement)
+            if "FROM devices" in str(statement):
+                return 2
+            if "FROM sessions" in str(statement):
+                return 1
+            if "FROM security_alerts" in str(statement):
+                return 1
+            return 0
+
+        def scalars(self, statement):
+            self.statements.append(statement)
+            return SimpleNamespace(all=lambda: [])
+
+        def add(self, _row):
+            pass
+
+        def commit(self):
+            pass
+
+    class FakeChat:
+        def __init__(self, _api_key, _model):
+            pass
+
+        def answer(self, _payload, *, account_context):
+            captured_contexts.append(account_context)
+            return "Account-scoped answer."
+
+    db = FakeDB()
+    monkeypatch.setattr(
+        risk_router,
+        "get_settings",
+        lambda: SimpleNamespace(
+            gemini_api_key=SimpleNamespace(get_secret_value=lambda: "test-api-key"),
+            gemini_model="test-model",
+        ),
+    )
+    monkeypatch.setattr(risk_router, "GeminiRiskChat", FakeChat)
+    auth = SimpleNamespace(
+        user=SimpleNamespace(id=user_id, role="admin", status="active", email_verified=True),
+        session=SimpleNamespace(id=session_id),
+    )
+    request = Request({
+        "type": "http",
+        "headers": [],
+        "method": "POST",
+        "path": "/risk/chat",
+        "query_string": b"",
+        "server": ("test", 80),
+        "client": ("127.0.0.1", 80),
+        "scheme": "http",
+    })
+
+    response = risk_router.risk_chat(
+        RiskChatRequest(question="What is my account status?"),
+        request,
+        auth,
+        db,
+    )
+
+    assert response.answer == "Account-scoped answer."
+    assert captured_contexts[0]["scope"] == "authenticated_account_only"
+    assert captured_contexts[0]["account"]["status"] == "active"
+    assert captured_contexts[0]["devices"]["count"] == 2
+    assert "total_users" not in captured_contexts[0]
+    assert "risk_level_counts" not in captured_contexts[0]
+    assert all(
+        user_id in statement.compile().params.values()
+        for statement in db.statements
+    )
