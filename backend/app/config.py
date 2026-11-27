@@ -1,6 +1,7 @@
 from functools import lru_cache
 from email_validator import EmailNotValidError, validate_email
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +16,12 @@ class Settings(BaseSettings):
     admin_setup_token: str | None = None
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
+    trusted_proxy_cidrs: str = ""
+    geoip_mmdb_path: str | None = None
+    network_intel_url: str | None = None
+    network_intel_api_key: SecretStr | None = None
+    network_intel_timeout_seconds: float = 2.0
+    network_intel_min_confidence: float = 0.8
     step_up_otp_ttl_seconds: int = 300
     cors_origins: str = "http://localhost:5173"
     frontend_url: str = "http://localhost:5173"
@@ -53,10 +60,27 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_cookie_settings(self) -> "Settings":
+        if self.geoip_mmdb_path is not None and not self.geoip_mmdb_path.strip():
+            self.geoip_mmdb_path = None
+        if self.network_intel_url is not None and not self.network_intel_url.strip():
+            self.network_intel_url = None
+        if self.network_intel_api_key is not None and not self.network_intel_api_key.get_secret_value().strip():
+            self.network_intel_api_key = None
         if self.auth_cookie_samesite == "none" and not self.auth_cookie_secure:
             raise ValueError("AUTH_COOKIE_SECURE must be true when AUTH_COOKIE_SAMESITE=none")
         if self.avatar_max_size_bytes < 1024:
             raise ValueError("AVATAR_MAX_SIZE_BYTES must be at least 1024")
+        if not 0.1 <= self.network_intel_timeout_seconds <= 5:
+            raise ValueError("NETWORK_INTEL_TIMEOUT_SECONDS must be between 0.1 and 5")
+        if not 0 <= self.network_intel_min_confidence <= 1:
+            raise ValueError("NETWORK_INTEL_MIN_CONFIDENCE must be between 0 and 1")
+        if bool(self.network_intel_url) != bool(self.network_intel_api_key):
+            raise ValueError("NETWORK_INTEL_URL and NETWORK_INTEL_API_KEY must be configured together")
+        if self.network_intel_url:
+            provider_url = urlparse(self.network_intel_url)
+            local_http = provider_url.scheme == "http" and provider_url.hostname in {"localhost", "127.0.0.1", "::1"}
+            if not provider_url.hostname or provider_url.username or provider_url.password or (provider_url.scheme != "https" and not local_http):
+                raise ValueError("NETWORK_INTEL_URL must be HTTPS (HTTP is allowed only for localhost) and must not include credentials")
         if self.email_outbox_poll_interval_seconds <= 0 or self.email_outbox_batch_size <= 0:
             raise ValueError("Email outbox polling interval and batch size must be positive")
         if self.email_outbox_batch_size > 100:

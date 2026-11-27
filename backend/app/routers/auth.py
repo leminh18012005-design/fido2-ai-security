@@ -164,7 +164,7 @@ def _record_failed_passkey_attempt(db: Session, user: User, request: Request, no
         evaluation = evaluate_risk_v2(hard_signal, config=risk_config)
         db.add(RiskAssessment(
             id=uuid4(), login_attempt_id=attempt.id,
-            policy_id=None, v2_score_fraction=1,
+            policy_id=None, v2_score_fraction=float(evaluation["score"]) / 100,
             risk_level="high", decision="deny",
             features={"risk_engine_v2": evaluation, "signals": hard_signal},
             explanation={"summary": evaluation["explanation"], "engine": "HYBRID RULE + AI", "risk_engine_v2": evaluation},
@@ -218,6 +218,34 @@ def _new_session(
     db.add(session)
     notify_successful_login(db, user, attempt)
     return session, token
+
+
+def _record_step_up_failure(db: Session, login_attempt_id: UUID, reason: str, now: datetime) -> None:
+    """Persist the actual denied outcome when required additional auth fails."""
+    attempt = db.get(LoginAttempt, login_attempt_id)
+    if attempt is not None:
+        attempt.status = "failed"
+        attempt.completed_at = now
+    assessment = db.scalar(select(RiskAssessment).where(RiskAssessment.login_attempt_id == login_attempt_id).with_for_update())
+    if assessment is None:
+        return
+    features = dict(assessment.features or {})
+    evaluation = dict(features.get("risk_engine_v2") or {})
+    evaluation.update({"actual_action": "BLOCK", "effective_decision": "BLOCK", "step_up_completed": False, "step_up_failure_reason": reason})
+    features["risk_engine_v2"] = evaluation
+    assessment.features = features
+    explanation = dict(assessment.explanation or {})
+    explanation["risk_engine_v2"] = evaluation
+    assessment.explanation = explanation
+    assessment.decision = "deny"
+    db.add(AuditLog(
+        actor_id=attempt.user_id if attempt else None,
+        action="risk_engine_v3_step_up_failed",
+        entity_type="login_attempt",
+        entity_id=str(login_attempt_id),
+        ip_address=str(attempt.ip_address) if attempt and attempt.ip_address else None,
+        details={"reason": reason, "actual_action": "BLOCK", "policy_version": evaluation.get("config_version")},
+    ))
 
 
 @router.post("/users", response_model=CreateUserResponse, summary="Create an account for passkey registration")
@@ -620,7 +648,40 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
     active_policy_id = active_policy.id if active_policy else None
     overall_score = float(evaluation["score"])
     mapped_level = {"LOW": "LOW", "GUARDED": "MEDIUM", "HIGH": "MEDIUM", "CRITICAL": "HIGH"}[evaluation["level"]]
-    mapped_action = {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}[evaluation["decision"]]
+    mapped_action = {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}[evaluation["effective_decision"]]
+    evaluation["actual_action"] = mapped_action
+    from app.services.risk_evidence import finalize_location_baseline
+    location_evidence = evaluation.get("location_evidence") or {}
+    baseline_updated = finalize_location_baseline(
+        location_evidence,
+        authentication_method="passkey",
+        security_gate_passed=True,
+        accepted=mapped_action == "ALLOW",
+        engine_mode=str(evaluation.get("engine_mode", "OBSERVE")),
+        proposed_action=str(evaluation.get("recommended_action", evaluation.get("decision", "ALLOW"))),
+        actual_decision=mapped_action,
+        now=now,
+    )
+    evaluation["location_evidence"] = location_evidence
+    if baseline_updated:
+        db.add(AuditLog(
+            actor_id=user.id,
+            action="risk_engine_v3_location_baseline_updated",
+            entity_type="login_attempt",
+            entity_id=str(attempt.id),
+            ip_address=client_ip(request),
+            details={
+                "rule_id": location_evidence.get("rule_id"),
+                "score": location_evidence.get("score"),
+                "normalized_location_id": location_evidence.get("normalized_location_id"),
+                "evidence_status": location_evidence.get("evidence_status"),
+                "provider": location_evidence.get("provider"),
+                "reason": location_evidence.get("reason"),
+                "proposed_decision": location_evidence.get("proposed_decision"),
+                "actual_decision": mapped_action,
+                "baseline_update_status": location_evidence.get("baseline_update_status"),
+            },
+        ))
     from types import SimpleNamespace
     explanation = str(evaluation["explanation"])
     if evaluation.get("ai_reasoning"):
@@ -628,7 +689,6 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
     elif evaluation["ai_status"] != "SUCCESS":
         explanation = f"{explanation} AI status: {evaluation['ai_status']}; deterministic rules continued without AI points."
     result = SimpleNamespace(level=mapped_level, action=mapped_action, explanation=explanation, engine="HYBRID RULE + AI")
-    evaluation["effective_decision"] = evaluation["decision"]
     result_context = {"risk_engine_v2": evaluation, "signals": evaluation["signals"]}
     active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
     db.add(
@@ -649,6 +709,8 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
     _audit(db, user.id, "passkey_login_risk_evaluated", "login_attempt", str(attempt.id), request)
     if evaluation["decision"] == "MONITOR":
         db.add(AuditLog(actor_id=user.id, action="risk_engine_v2_monitor", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": overall_score, "config_version": evaluation["config_version"]}))
+    if evaluation.get("engine_mode") == "OBSERVE" and evaluation["decision"] != "ALLOW":
+        db.add(AuditLog(actor_id=user.id, action="risk_engine_v3_observe_recommendation", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": overall_score, "recommended_action": evaluation["decision"], "effective_action": evaluation["effective_decision"], "config_version": evaluation["config_version"]}))
 
     if result.action == "ALLOW":
         session, token = _new_session(db, user, attempt, credential, result.level, request, False)
@@ -742,6 +804,7 @@ def verify_passkey_step_up(
         raise HTTPException(status_code=400, detail="STEP_UP_REQUIRED")
     if step_up.expires_at <= now:
         step_up.status = "expired"
+        _record_step_up_failure(db, step_up.login_attempt_id, "expired", now)
         db.commit()
         raise HTTPException(status_code=400, detail="STEP_UP_EXPIRED")
     attempt = db.get(LoginAttempt, step_up.login_attempt_id)
@@ -769,6 +832,7 @@ def verify_passkey_step_up(
     if credential is None:
         webauthn_challenge.used_at = now
         step_up.status = "failed"
+        _record_step_up_failure(db, attempt.id, "credential_unavailable", now)
         db.commit()
         raise HTTPException(status_code=401, detail="CREDENTIAL_REVOKED_OR_UNKNOWN")
 
@@ -781,6 +845,7 @@ def verify_passkey_step_up(
         except Exception as exc:
             webauthn_challenge.used_at = now
             step_up.status = "failed"
+            _record_step_up_failure(db, attempt.id, "invalid_user_handle", now)
             db.commit()
             raise HTTPException(status_code=401, detail="INVALID_CREDENTIAL") from exc
 
@@ -797,6 +862,7 @@ def verify_passkey_step_up(
         )
     except Exception as exc:
         step_up.status = "failed"
+        _record_step_up_failure(db, attempt.id, "invalid_signature", now)
         _record_failed_passkey_attempt(db, user, request, now, "invalid_step_up_signature")
         db.commit()
         raise HTTPException(status_code=401, detail="INVALID_SIGNATURE") from exc
@@ -807,6 +873,53 @@ def verify_passkey_step_up(
     step_up.verified_at = now
     attempt.status = "success"
     attempt.completed_at = now
+    assessment = db.scalar(select(RiskAssessment).where(RiskAssessment.login_attempt_id == attempt.id).with_for_update())
+    if assessment is not None:
+        feature_snapshot = dict(assessment.features or {})
+        evaluation = dict(feature_snapshot.get("risk_engine_v2") or {})
+        location_evidence = dict(evaluation.get("location_evidence") or {})
+        from app.services.risk_evidence import finalize_location_baseline
+        baseline_updated = finalize_location_baseline(
+            location_evidence,
+            authentication_method="passkey",
+            security_gate_passed=True,
+            accepted=True,
+            engine_mode=str(evaluation.get("engine_mode", "OBSERVE")),
+            proposed_action=str(evaluation.get("recommended_action", evaluation.get("decision", "STEP_UP"))),
+            actual_decision="ALLOW",
+            now=now,
+            step_up_completed=True,
+        )
+        evaluation["location_evidence"] = location_evidence
+        evaluation["actual_action"] = "ALLOW"
+        evaluation["effective_decision"] = "ALLOW"
+        evaluation["step_up_completed"] = True
+        assessment.decision = "allow"
+        feature_snapshot["risk_engine_v2"] = evaluation
+        assessment.features = feature_snapshot
+        explanation_snapshot = dict(assessment.explanation or {})
+        explanation_snapshot["risk_engine_v2"] = evaluation
+        assessment.explanation = explanation_snapshot
+        if baseline_updated:
+            db.add(AuditLog(
+                actor_id=user.id,
+                action="risk_engine_v3_location_baseline_updated",
+                entity_type="login_attempt",
+                entity_id=str(attempt.id),
+                ip_address=client_ip(request),
+                details={
+                    "rule_id": location_evidence.get("rule_id"),
+                    "score": location_evidence.get("score"),
+                    "normalized_location_id": location_evidence.get("normalized_location_id"),
+                    "evidence_status": location_evidence.get("evidence_status"),
+                    "provider": location_evidence.get("provider"),
+                    "reason": location_evidence.get("reason"),
+                    "proposed_decision": location_evidence.get("proposed_decision"),
+                    "actual_decision": "ALLOW",
+                    "baseline_update_status": location_evidence.get("baseline_update_status"),
+                    "step_up_completed": True,
+                },
+            ))
     session, token = _new_session(db, user, attempt, credential, "MEDIUM", request, True)
     _audit(db, user.id, "passkey_step_up_verified", "login_attempt", str(attempt.id), request)
     db.commit()
@@ -831,16 +944,19 @@ def verify_step_up(
         raise HTTPException(status_code=400, detail="STEP_UP_METHOD_MISMATCH")
     if challenge.expires_at <= now:
         challenge.status = "expired"
+        _record_step_up_failure(db, challenge.login_attempt_id, "expired", now)
         db.commit()
         raise HTTPException(status_code=400, detail="STEP_UP_EXPIRED")
     if challenge.attempts >= challenge.max_attempts:
         challenge.status = "failed"
+        _record_step_up_failure(db, challenge.login_attempt_id, "attempt_limit", now)
         db.commit()
         raise HTTPException(status_code=429, detail="Too many OTP attempts")
     if not secrets.compare_digest(challenge.code_hash, hash_secret(payload.code)):
         challenge.attempts += 1
         if challenge.attempts >= challenge.max_attempts:
             challenge.status = "failed"
+            _record_step_up_failure(db, challenge.login_attempt_id, "invalid_otp_attempt_limit", now)
         db.commit()
         raise HTTPException(status_code=401, detail="INVALID_OTP")
 
@@ -851,6 +967,17 @@ def verify_step_up(
     credential = db.get(Credential, attempt.credential_id) if attempt.credential_id else None
     if credential is None:
         raise HTTPException(status_code=404, detail="Credential was not found")
+    assessment = db.scalar(select(RiskAssessment).where(RiskAssessment.login_attempt_id == attempt.id).with_for_update())
+    if assessment is not None:
+        feature_snapshot = dict(assessment.features or {})
+        evaluation = dict(feature_snapshot.get("risk_engine_v2") or {})
+        evaluation.update({"actual_action": "ALLOW", "effective_decision": "ALLOW", "step_up_completed": True})
+        feature_snapshot["risk_engine_v2"] = evaluation
+        assessment.features = feature_snapshot
+        explanation_snapshot = dict(assessment.explanation or {})
+        explanation_snapshot["risk_engine_v2"] = evaluation
+        assessment.explanation = explanation_snapshot
+        assessment.decision = "allow"
     challenge.status = "verified"
     challenge.verified_at = now
     attempt.status = "success"

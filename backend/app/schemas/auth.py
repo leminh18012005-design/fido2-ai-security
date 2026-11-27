@@ -82,7 +82,7 @@ class LoginVerifyRequest(BaseModel):
 class LoginVerifyResponse(BaseModel):
     success: bool
     authentication: Literal["verified"]
-    score: int = Field(ge=0, le=100)
+    score: int = Field(ge=0, le=95)
     risk_level: Literal["LOW", "MEDIUM", "HIGH"]
     action: Literal["ALLOW", "STEP_UP", "BLOCK"]
     engine: Literal["HYBRID RULE + AI"] = "HYBRID RULE + AI"

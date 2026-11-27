@@ -25,6 +25,8 @@ from app.models.entities import (
 from app.schemas.admin import AIModelCreate, RiskEngineV2ConfigUpdate, RiskFeedbackCreate, RiskPolicyUpdate, UserStatusUpdate
 from app.security import AuthenticatedUser, require_admin
 from app.utils.request import client_ip
+from app.config import get_settings
+from app.services.risk_evidence import MaxMindGeoIPProvider
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -72,7 +74,7 @@ def dashboard(_: AuthenticatedUser = Depends(require_admin), db: Session = Depen
         "blocked_logins": blocked,
         "step_up_events": step_up,
         "risk_distribution": risk_counts,
-        "recent_logins": [{"id": str(attempt.id), "username": attempt.username_input, "ip_address": str(attempt.ip_address), "status": attempt.status, "created_at": attempt.created_at, "score": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score") if assessment else None, "risk_level": (assessment.explanation or {}).get("risk_engine_v2", {}).get("level") if assessment else None, "decision": (assessment.explanation or {}).get("risk_engine_v2", {}).get("decision") if assessment else None} for attempt, assessment in recent],
+        "recent_logins": [{"id": str(attempt.id), "username": attempt.username_input, "ip_address": str(attempt.ip_address), "status": attempt.status, "created_at": attempt.created_at, "score": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score") if assessment else None, "score_max": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score_max", 100) if assessment else None, "risk_level": (assessment.explanation or {}).get("risk_engine_v2", {}).get("level") if assessment else None, "decision": (assessment.explanation or {}).get("risk_engine_v2", {}).get("decision") if assessment else None} for attempt, assessment in recent],
         "recent_alerts": [_alert_summary(db, alert) for alert in alerts],
     }
 
@@ -147,7 +149,7 @@ def list_risk_assessments(limit: int = Query(default=100, ge=1, le=500), _: Auth
         .order_by(RiskAssessment.created_at.desc())
         .limit(limit)
     ).all()
-    return [{"id": str(assessment.id), "login_attempt_id": str(attempt.id), "user_id": str(attempt.user_id) if attempt.user_id else None, "username": attempt.username_input, "score": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score"), "risk_engine_v2": (assessment.explanation or {}).get("risk_engine_v2"), "risk_level": (assessment.explanation or {}).get("risk_engine_v2", {}).get("level"), "decision": (assessment.explanation or {}).get("risk_engine_v2", {}).get("decision"), "is_simulated": attempt.is_simulated, "created_at": assessment.created_at} for assessment, attempt in rows]
+    return [{"id": str(assessment.id), "login_attempt_id": str(attempt.id), "user_id": str(attempt.user_id) if attempt.user_id else None, "username": attempt.username_input, "score": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score"), "score_max": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score_max", 100), "risk_engine_v2": (assessment.explanation or {}).get("risk_engine_v2"), "risk_level": (assessment.explanation or {}).get("risk_engine_v2", {}).get("level"), "decision": (assessment.explanation or {}).get("risk_engine_v2", {}).get("effective_decision", (assessment.explanation or {}).get("risk_engine_v2", {}).get("decision")), "recommended_action": (assessment.explanation or {}).get("risk_engine_v2", {}).get("recommended_action"), "is_simulated": attempt.is_simulated, "created_at": assessment.created_at} for assessment, attempt in rows]
 
 
 @router.get("/risk-engine-v2/config", summary="Read active Risk Engine V2 configuration")
@@ -159,6 +161,62 @@ def get_risk_engine_v2_config(_: AuthenticatedUser = Depends(require_admin), db:
         raise HTTPException(status_code=503, detail="Risk Engine V2 configuration is not initialized")
     config = effective_risk_config(policy.config)
     return {"config": config, "policy": _risk_engine_v2_policy_data(policy), "rule_catalog": RULE_CATALOG}
+
+
+@router.get("/risk-engine-v3/location", summary="Read GeoIP provider state and trusted location evidence")
+def risk_engine_v3_location(_: AuthenticatedUser = Depends(require_admin), db: Session = Depends(get_db)) -> dict[str, object]:
+    settings = get_settings()
+    database = MaxMindGeoIPProvider(settings.geoip_mmdb_path).database_status()
+    rows = db.execute(
+        select(RiskAssessment, LoginAttempt, User.username)
+        .join(LoginAttempt, LoginAttempt.id == RiskAssessment.login_attempt_id)
+        .outerjoin(User, User.id == LoginAttempt.user_id)
+        .where(RiskAssessment.explanation["risk_engine_v2"].is_not(None), LoginAttempt.is_simulated.is_(False))
+        .order_by(RiskAssessment.created_at.desc()).limit(500)
+    ).all()
+    latest: list[dict[str, object | None]] = []
+    baselines: dict[tuple[str, str], dict[str, object | None]] = {}
+    for assessment, attempt, username in rows:
+        result = ((assessment.explanation or {}).get("risk_engine_v2") or {})
+        location = result.get("location_evidence") or {}
+        if not location:
+            continue
+        latest.append({
+            "user_id": str(attempt.user_id) if attempt.user_id else None,
+            "username": username or attempt.username_input,
+            "state": location.get("state"),
+            "rule_id": location.get("rule_id"),
+            "location_score": location.get("score", 0),
+            "display_label": location.get("display_label"),
+            "evidence_status": location.get("evidence_status"),
+            "provider": location.get("provider"),
+            "lookup_timestamp": location.get("lookup_timestamp"),
+            "baseline_update_status": location.get("baseline_update_status"),
+            "proposed_decision": location.get("proposed_decision"),
+            "actual_decision": location.get("actual_decision"),
+            "created_at": assessment.created_at,
+        })
+        if attempt.user_id:
+            for entry in location.get("trusted_history") or []:
+                location_id = entry.get("normalized_location_id")
+                if not location_id:
+                    continue
+                key = (str(attempt.user_id), str(location_id))
+                baselines.setdefault(key, {
+                    "user_id": str(attempt.user_id),
+                    "username": username or attempt.username_input,
+                    "normalized_location_id": str(location_id),
+                    "display_label": entry.get("display_label"),
+                    "first_seen_at": entry.get("first_seen_at"),
+                    "last_seen_at": entry.get("last_seen_at"),
+                })
+    return {
+        "provider": database.get("provider") or "maxmind-mmdb",
+        "geoip_database": database,
+        "location_policy": {"mode": "BINARY_KNOWN_OR_NEW", "maximum_points": 15},
+        "recent_evaluations": latest[:100],
+        "trusted_locations": list(baselines.values()),
+    }
 
 
 @router.get("/risk-engine-v2/history", summary="Read Risk Engine V2 configuration history")
@@ -182,7 +240,7 @@ def update_risk_engine_v2_config(
     effective = validate_risk_config(payload.config)
     current = policy.config or {}
     try:
-        major, minor, patch = (int(part) for part in str(current.get("version", "risk-v2.0.0")).removeprefix("risk-v").split("."))
+        major, minor, patch = (int(part) for part in str(effective.get("version", current.get("version", "risk-v3.0.0"))).removeprefix("risk-v").split("."))
         effective["version"] = f"risk-v{major}.{minor}.{patch + 1}"
     except (ValueError, TypeError):
         effective["version"] = "risk-v2.0.1"

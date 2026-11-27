@@ -20,8 +20,8 @@ def response(payload):
 
 def result(**changes):
     value = {
-        "anomalyLevel": "MEDIUM", "riskPoints": 3, "confidence": 0.9,
-        "signals": ["known_device"], "reasoning": "New device context is unusual.",
+        "anomaly_detected": True, "severity": "MEDIUM", "confidence": 0.9,
+        "supporting_evidence_ids": ["signal_known_device"], "explanation": "New device context is unusual.",
         "recommendation": "MONITOR",
     }
     return {**value, **changes}
@@ -37,21 +37,24 @@ def test_gemini_gets_only_normalized_signals_and_validates_response(monkeypatch)
 
     monkeypatch.setattr(gemini_anomaly, "urlopen", fake_urlopen)
     observed = GeminiAnomalyAnalyst("secret-key", "gemini-test")( {"known_device": False}, 5)
-    assert observed.risk_points == 3
+    assert observed.risk_points == 0
+    assert observed.anomaly_detected is True
+    assert observed.supporting_evidence_ids == ("signal_known_device",)
     assert seen["timeout"] == 4
     body = json.loads(seen["request"].data)
     prompt = body["contents"][0]["parts"][0]["text"]
-    assert '"known_device":false' in prompt
+    assert '"field":"known_device","observed_value":false' in prompt
     assert "password" not in prompt.lower()
     # urllib normalizes request header names to title case in get_header().
     assert seen["request"].get_header("X-goog-api-key") == "secret-key"
 
 
 @pytest.mark.parametrize("payload", [
-    result(riskPoints=6, anomalyLevel="HIGH"),
-    result(signals=["raw_ip"]),
+    result(severity="NONE", anomaly_detected=True),
+    result(supporting_evidence_ids=["signal_raw_ip"]),
+    result(supporting_evidence_ids=["signal_known_device", "signal_known_device"]),
     result(confidence=0.1),
-    result(reasoning=""),
+    result(explanation=""),
 ])
 def test_gemini_invalid_output_is_rejected(monkeypatch, payload):
     monkeypatch.setattr(gemini_anomaly, "urlopen", lambda *_args, **_kwargs: response(payload))
@@ -71,5 +74,5 @@ def test_gemini_retries_network_failure_once(monkeypatch):
         return response(result())
 
     monkeypatch.setattr(gemini_anomaly, "urlopen", fake_urlopen)
-    assert GeminiAnomalyAnalyst("key", "gemini-test")( {"known_device": True}, 5).risk_points == 3
+    assert GeminiAnomalyAnalyst("key", "gemini-test")( {"known_device": True}, 5).risk_points == 0
     assert calls == 2

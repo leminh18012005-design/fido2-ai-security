@@ -41,9 +41,9 @@ def overview(auth: AuthenticatedUser = Depends(get_current_auth), db: Session = 
         risk_history = []
         for attempt, assessment in assessments:
             v2 = (assessment.explanation or {}).get("risk_engine_v2") or {}
-            risk_history.append({"id": str(assessment.id), "score": v2.get("score"), "level": v2.get("level"), "decision": v2.get("decision"), "ai_points": v2.get("ai_points"), "ai_max_points": v2.get("ai_max_points"), "ai_status": v2.get("ai_status"), "config_version": v2.get("config_version"), "factors": v2.get("factors", []), "signals": v2.get("signals", {}), "ai_reasoning": v2.get("ai_reasoning"), "created_at": assessment.created_at, "status": attempt.status})
+            risk_history.append({"id": str(assessment.id), "score": v2.get("score"), "score_max": v2.get("score_max", 100), "level": v2.get("level"), "decision": v2.get("effective_decision", v2.get("decision")), "recommended_action": v2.get("recommended_action", v2.get("decision")), "ai_points": v2.get("ai_points"), "ai_suggested_points": v2.get("ai_suggested_points"), "ai_max_points": v2.get("ai_max_points"), "ai_status": v2.get("ai_status"), "config_version": v2.get("config_version"), "factors": v2.get("factors", []), "signals": v2.get("signals", {}), "ai_reasoning": v2.get("ai_reasoning"), "created_at": assessment.created_at, "status": attempt.status})
         latest_risk = risk_history[0] if risk_history else None
-        needs_review = bool(latest_risk and latest_risk["decision"] in {"STEP_UP", "BLOCK"})
+        needs_review = bool(latest_risk and latest_risk["recommended_action"] in {"STEP_UP", "BLOCK"})
         flagged_devices += int(needs_review)
         inactive = (now - device.last_seen_at).total_seconds() > 30 * 86400
         rows.append({"id": str(device.id), "name": device.device_name, "os": device.os, "browser": device.browser, "device_type": device.device_type, "identity_method": "Per-account User-Agent digest; browsers may share this signature, so it is not an exact physical-device identity.", "last_ip": str(device.last_ip) if device.last_ip else None, "first_seen_at": device.first_seen_at, "last_seen_at": device.last_seen_at, "login_count": device.login_count, "recognized": recognized, "inactive": inactive, "needs_review": needs_review, "last_risk": latest_risk, "risk_history": risk_history})
@@ -52,7 +52,7 @@ def overview(auth: AuthenticatedUser = Depends(get_current_auth), db: Session = 
     recent_risk = []
     for attempt, assessment in account_assessments:
         v2 = (assessment.explanation or {}).get("risk_engine_v2") or {}
-        recent_risk.append({"id": str(assessment.id), "created_at": assessment.created_at, "method": attempt.method, "status": attempt.status, "score": v2.get("score"), "level": v2.get("level"), "decision": v2.get("decision"), "risk_v2": v2, "config_version": v2.get("config_version")})
+        recent_risk.append({"id": str(assessment.id), "created_at": assessment.created_at, "method": attempt.method, "status": attempt.status, "score": v2.get("score"), "level": v2.get("level"), "decision": v2.get("effective_decision", v2.get("decision")), "recommended_action": v2.get("recommended_action", v2.get("decision")), "risk_v2": v2, "config_version": v2.get("config_version")})
     return {"devices": rows, "active_sessions": active_sessions, "risk_assessment_count": total_assessments, "flagged_devices": flagged_devices, "recent_risk_assessments": recent_risk}
 
 
@@ -85,7 +85,7 @@ def recommendations(auth: AuthenticatedUser = Depends(get_current_auth), db: Ses
         latest = db.execute(select(RiskAssessment.explanation, LoginAttempt.status).join(LoginAttempt, LoginAttempt.id == RiskAssessment.login_attempt_id).where(LoginAttempt.user_id == auth.user.id, LoginAttempt.device_id == device.id, LoginAttempt.is_simulated.is_(False), RiskAssessment.explanation["risk_engine_v2"].is_not(None)).order_by(RiskAssessment.created_at.desc()).limit(1)).first()
         v2 = ((latest[0] or {}).get("risk_engine_v2") if latest else None) or {}
         if v2.get("decision") in {"STEP_UP", "BLOCK"}:
-            result.append({"kind": "review_risk", "device_id": str(device.id), "message": f"Recent Risk Engine V2 assessment: {v2.get('level')} ({v2.get('score')}/100), decision {v2.get('decision')}."})
+            result.append({"kind": "review_risk", "device_id": str(device.id), "message": f"Recent Risk Engine V3 assessment: {v2.get('level')} ({v2.get('score')}/{v2.get('score_max', 100)} points), decision {v2.get('decision')}."})
         elif not recognized:
             result.append({"kind": "review_device", "device_id": str(device.id), "message": "Review this newly observed device."})
     if active_sessions > 5:

@@ -1,4 +1,4 @@
-"""Optional Gemini anomaly analysis. It returns bounded points, never a decision."""
+"""Optional Gemini anomaly analysis. Structured advisory only; it adds zero points."""
 
 from __future__ import annotations
 
@@ -23,25 +23,28 @@ class GeminiAnomalyError(RuntimeError):
 
 
 class GeminiAnomalyAnalyst:
+    PROMPT_VERSION = "fidoguard-risk-v3.2"
+
     def __init__(self, api_key: str, model: str, timeout_seconds: int = 4, min_confidence: float = 0.35) -> None:
         self.api_key = api_key
         self.model = model
         self.timeout_seconds = timeout_seconds
         self.min_confidence = min_confidence
+        self.prompt_version = self.PROMPT_VERSION
 
     def __call__(self, signals: dict[str, Any], max_points: int = 5) -> GeminiAnomalyResult:
         if not self.api_key.strip():
             raise GeminiAnomalyError("GEMINI_API_KEY_MISSING")
-        allowed_names = set(signals)
+        evidence = [{"evidence_id": f"signal_{name}", "field": name, "observed_value": value} for name, value in signals.items()]
+        allowed_ids = {item["evidence_id"] for item in evidence}
         body = {
             "contents": [{"parts": [{"text": (
-                "Analyze only the supplied normalized login-security signals for anomalies. "
-                "Do not invent or infer missing signals, identity, location, or threat-intelligence facts. "
-                "Return strict JSON matching the schema. riskPoints must follow the level: NORMAL=0, "
-                "LOW=1, MEDIUM=2 or 3, HIGH=4 or 5, and never exceed the supplied maximum. "
-                "Confidence describes confidence in this limited signal assessment. Gemini is advisory: "
-                "do not decide allow, step-up, block, or change policy. signals must contain only input keys. "
-                f"Maximum points: {max_points}. Input signals: {json.dumps(signals, separators=(',', ':'))}"
+                "Analyze only these observed login-security evidence records. Do not invent or infer missing facts. "
+                "Return strict JSON with anomaly_detected, severity (NONE/LOW/MEDIUM/HIGH), explanation, "
+                "supporting_evidence_ids, confidence, recommendation (NONE or MONITOR). Use only the supplied "
+                "evidence IDs. Gemini is advisory: it contributes exactly zero risk points and cannot decide "
+                "ALLOW, STEP_UP, or BLOCK. If evidence is insufficient, set anomaly_detected false, severity NONE, "
+                f"and explain the limitation. Evidence: {json.dumps(evidence, separators=(',', ':'))}"
             )}]}],
             "generationConfig": {
                 "temperature": 0,
@@ -50,14 +53,14 @@ class GeminiAnomalyAnalyst:
                 "responseSchema": {
                     "type": "OBJECT",
                     "properties": {
-                        "anomalyLevel": {"type": "STRING", "enum": ["NORMAL", "LOW", "MEDIUM", "HIGH"]},
-                        "riskPoints": {"type": "INTEGER"},
+                        "anomaly_detected": {"type": "BOOLEAN"},
+                        "severity": {"type": "STRING", "enum": ["NONE", "LOW", "MEDIUM", "HIGH"]},
+                        "explanation": {"type": "STRING"},
+                        "supporting_evidence_ids": {"type": "ARRAY", "items": {"type": "STRING"}},
                         "confidence": {"type": "NUMBER"},
-                        "signals": {"type": "ARRAY", "items": {"type": "STRING"}},
-                        "reasoning": {"type": "STRING"},
                         "recommendation": {"type": "STRING", "enum": ["MONITOR", "NONE"]},
                     },
-                    "required": ["anomalyLevel", "riskPoints", "confidence", "signals", "reasoning", "recommendation"],
+                    "required": ["anomaly_detected", "severity", "explanation", "supporting_evidence_ids", "confidence", "recommendation"],
                 },
             },
         }
@@ -79,18 +82,18 @@ class GeminiAnomalyAnalyst:
             if provider is None:
                 raise URLError("Gemini provider returned no response")
             result = json.loads(provider["candidates"][0]["content"]["parts"][0]["text"])
-            level = result["anomalyLevel"]
-            points = result["riskPoints"]
+            severity = result["severity"]
+            anomaly_detected = result["anomaly_detected"]
             confidence = result["confidence"]
-            observed = result["signals"]
-            reasoning = result["reasoning"]
+            evidence_ids = result["supporting_evidence_ids"]
+            reasoning = result["explanation"]
             recommendation = result["recommendation"]
-            ranges = {"NORMAL": {0}, "LOW": {1}, "MEDIUM": {2, 3}, "HIGH": {4, 5}}
             if (
-                level not in ranges
-                or isinstance(points, bool) or not isinstance(points, int) or points not in ranges.get(level, set()) or points > max_points
+                severity not in {"NONE", "LOW", "MEDIUM", "HIGH"}
+                or not isinstance(anomaly_detected, bool)
+                or (severity == "NONE") == anomaly_detected
                 or isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not math.isfinite(confidence) or not 0 <= confidence <= 1
-                or not isinstance(observed, list) or any(not isinstance(name, str) or name not in allowed_names for name in observed)
+                or not isinstance(evidence_ids, list) or len(evidence_ids) != len(set(evidence_ids)) or any(not isinstance(value, str) or value not in allowed_ids for value in evidence_ids)
                 or not isinstance(reasoning, str) or not reasoning.strip() or len(reasoning) > 500
                 or recommendation not in {"MONITOR", "NONE"}
             ):
@@ -111,4 +114,7 @@ class GeminiAnomalyAnalyst:
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             logger.warning("Gemini anomaly response rejected (%s)", type(exc).__name__)
             raise GeminiAnomalyError("GEMINI_INVALID_RESPONSE", status="INVALID") from exc
-        return GeminiAnomalyResult(level, points, float(confidence), tuple(observed), reasoning.strip(), recommendation)
+        level = "NORMAL" if severity == "NONE" else severity
+        names_by_id = {item["evidence_id"]: item["field"] for item in evidence}
+        observed_names = tuple(names_by_id[value] for value in evidence_ids)
+        return GeminiAnomalyResult(level, 0, float(confidence), observed_names, reasoning.strip(), recommendation, anomaly_detected, tuple(evidence_ids))

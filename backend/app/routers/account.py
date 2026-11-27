@@ -154,7 +154,21 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
     active_policy_id = active_policy.id if active_policy else None
     overall_score = float(evaluation["score"])
     mapped_level = {"LOW": "LOW", "GUARDED": "MEDIUM", "HIGH": "MEDIUM", "CRITICAL": "HIGH"}[evaluation["level"]]
-    mapped_action = {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}[evaluation["decision"]]
+    mapped_action = {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}[evaluation["effective_decision"]]
+    evaluation["actual_action"] = mapped_action
+    from app.services.risk_evidence import finalize_location_baseline
+    location_evidence = evaluation.get("location_evidence") or {}
+    finalize_location_baseline(
+        location_evidence,
+        authentication_method="password",
+        security_gate_passed=False,
+        accepted=mapped_action == "ALLOW",
+        engine_mode=str(evaluation.get("engine_mode", "OBSERVE")),
+        proposed_action=str(evaluation.get("recommended_action", evaluation.get("decision", "ALLOW"))),
+        actual_decision=mapped_action,
+        now=now,
+    )
+    evaluation["location_evidence"] = location_evidence
     from types import SimpleNamespace
     explanation = str(evaluation["explanation"])
     if evaluation.get("ai_reasoning"):
@@ -162,7 +176,6 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
     elif evaluation["ai_status"] != "SUCCESS":
         explanation = f"{explanation} AI status: {evaluation['ai_status']}; deterministic rules continued without AI points."
     result = SimpleNamespace(level=mapped_level, action=mapped_action, explanation=explanation, engine="HYBRID RULE + AI")
-    evaluation["effective_decision"] = evaluation["decision"]
     result_context = {"risk_engine_v2": evaluation, "signals": evaluation["signals"]}
     active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
     db.add(RiskAssessment(
@@ -178,6 +191,8 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
     db.add(AuditLog(actor_id=user.id, action="password_login_risk_evaluated", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={}))
     if evaluation["decision"] == "MONITOR":
         db.add(AuditLog(actor_id=user.id, action="risk_engine_v2_monitor", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": overall_score, "config_version": evaluation["config_version"]}))
+    if evaluation.get("engine_mode") == "OBSERVE" and evaluation["decision"] != "ALLOW":
+        db.add(AuditLog(actor_id=user.id, action="risk_engine_v3_observe_recommendation", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": overall_score, "recommended_action": evaluation["decision"], "effective_action": evaluation["effective_decision"], "config_version": evaluation["config_version"]}))
 
     # --- XỬ LÝ KẾT QUẢ ---
     if result.action == "ALLOW":

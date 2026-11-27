@@ -196,7 +196,7 @@ def evaluate_risk(payload: RiskEvaluationRequest, request: Request, db: Session 
         raise HTTPException(status_code=403, detail="Authentication hard-block rule triggered")
     score = int(evaluation["score"])
     level = {"LOW": "LOW", "GUARDED": "MEDIUM", "HIGH": "MEDIUM", "CRITICAL": "HIGH"}[evaluation["level"]]
-    action = {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}[evaluation["decision"]]
+    action = {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}[evaluation["effective_decision"]]
     db_risk_level = {"LOW": "low", "GUARDED": "medium", "HIGH": "medium", "CRITICAL": "high"}[evaluation["level"]]
     active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
     active_policy = integration["risk_policy"]
@@ -205,7 +205,19 @@ def evaluate_risk(payload: RiskEvaluationRequest, request: Request, db: Session 
         explanation = f"{explanation} Gemini: {evaluation['ai_reasoning']}"
     elif evaluation["ai_status"] != "SUCCESS":
         explanation = f"{explanation} AI status: {evaluation['ai_status']}; deterministic rules continued without AI points."
-    evaluation["effective_decision"] = evaluation["decision"]
+    from app.services.risk_evidence import finalize_location_baseline
+    location_evidence = evaluation.get("location_evidence") or {}
+    baseline_updated = finalize_location_baseline(
+        location_evidence,
+        authentication_method="passkey",
+        security_gate_passed=True,
+        accepted=action == "ALLOW",
+        engine_mode=str(evaluation.get("engine_mode", "OBSERVE")),
+        proposed_action=str(evaluation.get("recommended_action", evaluation.get("decision", "ALLOW"))),
+        actual_decision=action,
+        now=now,
+    )
+    evaluation["location_evidence"] = location_evidence
     features = {"risk_engine_v2": evaluation, "signals": evaluation["signals"]}
     attempt.status = {"ALLOW": "success", "STEP_UP": "step_up_required", "BLOCK": "blocked"}[action]
     attempt.completed_at = now
@@ -219,6 +231,25 @@ def evaluate_risk(payload: RiskEvaluationRequest, request: Request, db: Session 
     )
     db.add(assessment)
     db.add(AuditLog(actor_id=auth.user.id, action="risk_engine_v2_evaluated", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": score, "decision": evaluation["decision"], "ai_status": evaluation["ai_status"], "config_version": evaluation["config_version"]}))
+    if baseline_updated:
+        db.add(AuditLog(
+            actor_id=auth.user.id,
+            action="risk_engine_v3_location_baseline_updated",
+            entity_type="login_attempt",
+            entity_id=str(attempt.id),
+            ip_address=client_ip(request),
+            details={
+                "rule_id": location_evidence.get("rule_id"),
+                "score": location_evidence.get("score"),
+                "normalized_location_id": location_evidence.get("normalized_location_id"),
+                "evidence_status": location_evidence.get("evidence_status"),
+                "provider": location_evidence.get("provider"),
+                "reason": location_evidence.get("reason"),
+                "proposed_decision": location_evidence.get("proposed_decision"),
+                "actual_decision": action,
+                "baseline_update_status": location_evidence.get("baseline_update_status"),
+            },
+        ))
     if action in {"STEP_UP", "BLOCK"}:
         persist_security_alert(db,
             SecurityAlert(

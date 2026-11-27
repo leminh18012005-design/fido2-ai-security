@@ -20,7 +20,7 @@ class RiskEvaluationRequest(BaseModel):
 
 class RiskEvaluationResponse(BaseModel):
     success: bool = True
-    score: int = Field(ge=0, le=100)
+    score: int = Field(ge=0, le=95)
     risk_level: Literal["LOW", "MEDIUM", "HIGH"]
     action: Literal["ALLOW", "STEP_UP", "BLOCK"]
     explanation: str
