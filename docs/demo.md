@@ -2,7 +2,7 @@
 
 Verified Passkey and password logins use the server-side Risk Engine V2. The tester simulation at `/tester/simulation` remains for exercising mock scenarios; simulated records never create sessions and are not used as real telemetry.
 
-1. Apply database migrations, configure backend environment variables, and start FastAPI and the Vite frontend.
+1. For a new, empty database, load `database/fidofinal.sql` once; then configure backend environment variables and start FastAPI and the Vite frontend.
 2. Register a user and a Passkey. The credential record stores the public key; private key material stays with the authenticator.
 3. Sign in with Passkey or password. The backend computes rule points, optionally requests Gemini anomaly points, persists a breakdown, and then applies the risk policy.
 4. Inspect the resulting score, category totals, Rule IDs, AI status, config version, and decision in the login risk panel and login history.

@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1180" viewBox="0 0 1680 1180" role="img" aria-labelledby="title desc">
+<title id="title">Bản đồ database FidoGuard</title>
+<desc id="desc">Sơ đồ database thực tế fidofinal_db với 25 bảng, phân biệt dữ liệu đang dùng và dữ liệu scoring cũ còn lưu.</desc>
+<defs>
+  <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#071426"/><stop offset="1" stop-color="#101f36"/></linearGradient>
+  <linearGradient id="header" x2="1"><stop stop-color="#155eef"/><stop offset="1" stop-color="#102b59"/></linearGradient>
+  <linearGradient id="green" x2="1"><stop stop-color="#0d9f78"/><stop offset="1" stop-color="#13b981"/></linearGradient>
+  <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="7" stdDeviation="10" flood-color="#020617" flood-opacity=".34"/></filter>
+  <style>
+    text{font-family:Inter,"Segoe UI",Arial,sans-serif;fill:#edf4ff}.muted{fill:#a7b7d0}.faint{fill:#7890af}.title{font-size:36px;font-weight:800;letter-spacing:.2px}.sub{font-size:16px}.metric{font-size:32px;font-weight:800}.metric-label{font-size:14px;fill:#c1cee1}.section{font-size:21px;font-weight:800}.card-title{font-size:17px;font-weight:750}.body{font-size:14px}.small{font-size:12px}.tiny{font-size:11px}.tag{font-size:12px;font-weight:700}.flow{font-size:14px;font-weight:700}.table{font-family:Consolas,"Courier New",monospace;font-size:12px;fill:#d5e4fa}
+  </style>
+</defs>
+<rect width="1680" height="1180" fill="url(#bg)"/>
+<circle cx="1540" cy="80" r="175" fill="#2764d9" opacity=".08"/><circle cx="86" cy="1030" r="180" fill="#13b981" opacity=".05"/>
+
+<rect x="40" y="28" width="1600" height="108" rx="22" fill="url(#header)" filter="url(#shadow)"/>
+<path d="M75 62l22-12 22 12v25c0 19-14 30-22 34-8-4-22-15-22-34z" fill="#dbeafe"/><path d="M97 58v52c8-5 15-15 15-27V65z" fill="#60a5fa"/>
+<text x="140" y="74" class="title">BẢN ĐỒ DATABASE FIDOGUARD</text>
+<text x="142" y="103" class="sub" fill="#d7e7ff">Dữ liệu thực tế • fidofinal_db / public • rà soát chỉ đọc</text>
+<rect x="1313" y="53" width="285" height="48" rx="24" fill="#073b51" stroke="#37d6a0" stroke-opacity=".55"/><circle cx="1340" cy="77" r="6" fill="#45e6b2"/><text x="1357" y="82" class="tag">25 BẢNG ĐANG CÓ</text>
+
+<!-- headline counts -->
+<g filter="url(#shadow)">
+ <rect x="40" y="158" width="380" height="102" rx="18" fill="#14243a" stroke="#29415f"/><rect x="440" y="158" width="380" height="102" rx="18" fill="#14243a" stroke="#29415f"/><rect x="840" y="158" width="380" height="102" rx="18" fill="#14243a" stroke="#6f5427"/><rect x="1240" y="158" width="400" height="102" rx="18" fill="#14243a" stroke="#29415f"/>
+</g>
+<text x="66" y="202" class="metric">25</text><text x="66" y="230" class="metric-label">bảng trong database thật</text>
+<text x="466" y="202" class="metric">44</text><text x="466" y="230" class="metric-label">lần chấm điểm: 26 V2 · 18 bản cũ</text>
+<text x="866" y="202" class="metric" fill="#ffc56e">26</text><text x="866" y="230" class="metric-label">điểm thiết bị cũ còn lưu</text>
+<text x="1266" y="202" class="metric">5</text><text x="1266" y="230" class="metric-label">thông báo đã ghi nhận</text>
+
+<!-- current system zone -->
+<rect x="40" y="284" width="1070" height="556" rx="22" fill="#10263a" stroke="#147b65" stroke-width="1.5"/>
+<rect x="62" y="302" width="15" height="15" rx="7.5" fill="#40dfad"/><text x="91" y="316" class="section">PHẦN HỆ THỐNG ĐANG DÙNG</text><text x="832" y="315" class="tag" fill="#6ee7b7">Risk Engine V2 hoạt động</text>
+
+<rect x="64" y="338" width="495" height="204" rx="16" fill="#182d45" stroke="#2a4764"/>
+<text x="88" y="370" class="card-title">① Tài khoản &amp; xác thực</text>
+<text x="88" y="400" class="table">users (4) · user_account_extensions (3)</text>
+<text x="88" y="424" class="table">credentials / Passkey (3) · recovery_codes (4)</text>
+<text x="88" y="448" class="table">webauthn_challenges (75) · email_verification_tokens (0)</text>
+<text x="88" y="486" class="small muted">Quản lý người dùng, thông tin đăng nhập, khóa Passkey</text>
+<text x="88" y="507" class="small muted">và mã khôi phục. Số trong ngoặc là số bản ghi hiện tại.</text>
+
+<rect x="579" y="338" width="507" height="204" rx="16" fill="#182d45" stroke="#2a4764"/>
+<text x="603" y="370" class="card-title">② Lần đăng nhập &amp; phiên làm việc</text>
+<text x="603" y="400" class="table">login_attempts (74) · sessions (42)</text>
+<text x="603" y="424" class="table">step_up_challenges (3) · devices (3)</text>
+<text x="603" y="448" class="table">device_security_events (1)</text>
+<text x="603" y="486" class="small muted">Lưu đăng nhập thành công/thất bại, phiên hiện tại,</text>
+<text x="603" y="507" class="small muted">thiết bị và các bước xác minh bổ sung.</text>
+
+<rect x="64" y="561" width="495" height="250" rx="16" fill="#182d45" stroke="#2a4764"/>
+<text x="88" y="594" class="card-title">③ Bộ chấm điểm hiện tại · V2</text>
+<rect x="88" y="612" width="202" height="27" rx="13" fill="#0b513f"/><text x="103" y="630" class="tag" fill="#9af1d2">1 policy · risk-v2.0.0</text>
+<text x="88" y="668" class="table">risk_engine_v2_policies (1 active)</text>
+<text x="88" y="692" class="table">risk_assessments (44 total; 26 with V2 snapshot)</text>
+<text x="88" y="716" class="table">ai_models (1 metadata row) · risk_feedback (0)</text>
+<text x="88" y="752" class="small muted">Gemini gọi qua cấu hình backend; dòng AI model trong DB</text>
+<text x="88" y="773" class="small muted">là metadata, không tự chứng minh API Gemini đang chạy.</text>
+
+<rect x="579" y="561" width="507" height="250" rx="16" fill="#182d45" stroke="#2a4764"/>
+<text x="603" y="594" class="card-title">④ Giám sát &amp; thông báo</text>
+<text x="603" y="628" class="table">security_alerts (4) · notifications (5)</text>
+<text x="603" y="652" class="table">audit_logs (103) · email_outbox (0)</text>
+<text x="603" y="688" class="table">risk_policies (1) · user_behavior_profiles (0)</text>
+<text x="603" y="728" class="small muted">Ghi cảnh báo, thông báo riêng cho user/admin và lịch sử</text>
+<text x="603" y="749" class="small muted">thao tác. risk_policies còn phục vụ ngưỡng khóa/phiên.</text>
+<text x="603" y="780" class="small" fill="#8ba3c0">risk_engine_v2_policy_history: 0 bản ghi chỉnh sửa</text>
+
+<!-- legacy zone -->
+<rect x="1132" y="284" width="508" height="556" rx="22" fill="#2a231b" stroke="#bd8135" stroke-width="1.5"/>
+<circle cx="1164" cy="310" r="8" fill="#ffb454"/><text x="1185" y="316" class="section">DỮ LIỆU CHẤM CŨ</text>
+<rect x="1156" y="338" width="460" height="224" rx="16" fill="#332a20" stroke="#72532f"/>
+<text x="1180" y="371" class="card-title" fill="#ffd397">Cách cũ: điểm tin cậy thiết bị</text>
+<text x="1180" y="404" class="table">device_trust_scores (26)</text>
+<text x="1180" y="428" class="table">device_trust_policies (1, vẫn active trong DB)</text>
+<text x="1180" y="452" class="table">security_policy_history (3)</text>
+<text x="1180" y="486" class="small muted">Cấu hình còn lưu trọng số 35 / 25 / 20 / 20</text>
+<text x="1180" y="507" class="small muted">và ghép AI 60% + device 40%. Bản ghi cũ</text>
+<text x="1180" y="528" class="small muted">không bị xóa khi V2 được thêm vào.</text>
+
+<rect x="1156" y="580" width="460" height="231" rx="16" fill="#332a20" stroke="#72532f"/>
+<text x="1180" y="613" class="card-title" fill="#ffd397">Cách cũ: chính sách thích ứng</text>
+<text x="1180" y="646" class="small">• Điểm thiết bị tối thiểu: 40</text>
+<text x="1180" y="670" class="small">• Ngưỡng rủi ro cao: 0.7 · khóa hoặc step-up</text>
+<text x="1180" y="694" class="small">• Không hoạt động 30 ngày · giảm điểm 20</text>
+<text x="1180" y="729" class="small muted">Bảng và cờ active còn tồn tại, nhưng mã runtime</text>
+<text x="1180" y="750" class="small muted">đang chấm bằng V2. Các cột cũ cũng còn ở:</text>
+<text x="1180" y="774" class="table">risk_assessments · risk_policies · devices</text>
+
+<!-- flow -->
+<text x="44" y="884" class="section">LUỒNG DỮ LIỆU KHI USER ĐĂNG NHẬP</text>
+<g filter="url(#shadow)">
+ <rect x="42" y="906" width="265" height="83" rx="15" fill="#17314b" stroke="#355a7d"/><rect x="351" y="906" width="288" height="83" rx="15" fill="#17314b" stroke="#355a7d"/><rect x="684" y="906" width="288" height="83" rx="15" fill="#103d38" stroke="#1c9b79"/><rect x="1017" y="906" width="270" height="83" rx="15" fill="#17314b" stroke="#355a7d"/><rect x="1332" y="906" width="307" height="83" rx="15" fill="#17314b" stroke="#355a7d"/>
+</g>
+<text x="174" y="940" class="flow" text-anchor="middle">Đăng nhập</text><text x="174" y="964" class="small muted" text-anchor="middle">Passkey / mật khẩu</text>
+<text x="495" y="940" class="flow" text-anchor="middle">Rule V2 + Gemini tùy cấu hình</text><text x="495" y="964" class="small muted" text-anchor="middle">Tính điểm từ tín hiệu máy chủ</text>
+<text x="828" y="940" class="flow" text-anchor="middle">risk_assessments</text><text x="828" y="964" class="small muted" text-anchor="middle">Lưu điểm, quyết định, giải thích</text>
+<text x="1152" y="940" class="flow" text-anchor="middle">ALLOW · STEP-UP · BLOCK</text><text x="1152" y="964" class="small muted" text-anchor="middle">Tạo phiên hoặc yêu cầu/chặn</text>
+<text x="1485" y="940" class="flow" text-anchor="middle">Thông báo + audit</text><text x="1485" y="964" class="small muted" text-anchor="middle">User, admin, nhật ký</text>
+<path d="M313 948h28m-8-8 8 8-8 8M645 948h28m-8-8 8 8-8 8M978 948h28m-8-8 8 8-8 8M1293 948h31m-8-8 8 8-8 8" fill="none" stroke="#72a7ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+<!-- footer explanations -->
+<rect x="42" y="1020" width="990" height="113" rx="17" fill="#15253a" stroke="#30445f"/>
+<text x="68" y="1053" class="card-title">Vì sao schema được gom thành một file?</text>
+<text x="68" y="1080" class="body muted">Một file schema duy nhất giúp tạo database mới theo đúng thứ tự bảng và khóa ngoại.</text>
+<text x="68" y="1106" class="body muted">Schema chỉ gồm cấu trúc; dữ liệu mẫu và dữ liệu tài khoản được quản lý riêng.</text>
+<rect x="1051" y="1020" width="589" height="113" rx="17" fill="#3b2d1c" stroke="#bd8135"/>
+<text x="1077" y="1053" class="card-title" fill="#ffd397">Có nên rút gọn?</text>
+<text x="1077" y="1080" class="body">Có thể dọn phần chấm cũ sau khi sao lưu và xác nhận không còn phụ thuộc.</text>
+<text x="1077" y="1106" class="small muted">Không nên xóa bảng cũ chỉ để làm danh sách ngắn: 18 kết quả lịch sử còn dùng cột cũ.</text>
+<text x="42" y="1162" class="tiny faint">Ghi chú: fidofinal.sql là schema hợp nhất; bảng lịch sử cũ vẫn có thể tồn tại để tương thích dữ liệu.</text>
+</svg>

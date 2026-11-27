@@ -1,6 +1,6 @@
 # Database notes
 
-The application maps to the supplied `database/fidofinal.sql` schema and additive SQL migrations. It does not run DDL automatically at startup.
+The application maps to the complete schema in `database/fidofinal.sql`. It does not run DDL automatically at startup. For a new, empty database, load that file once; it is not idempotent and must not be applied over an existing schema.
 
 Authentication tables include `users`, `devices`, `credentials`, `webauthn_challenges`, `login_attempts`, and `sessions`. Risk and security data is stored in `risk_assessments`, `risk_policies`, `security_alerts`, `risk_feedback`, and `audit_logs`.
 
@@ -17,4 +17,4 @@ Notable schema details:
 
 `risk_assessments.features` and `risk_assessments.explanation` store each V2 score, rule factors, signal snapshot, Gemini status, decision, and config version. `risk_engine_v2_policies` stores the active standalone V2 configuration; `risk_engine_v2_policy_history` stores its immutable change history.
 
-Apply `20261126_01_risk_engine_v2_policy.sql` after the existing risk migrations and before deploying this backend. It copies the V2 configuration and matching history out of the old policy tables. Older device-trust and adaptive-scoring tables and columns remain physically present as historical data; current application code no longer maps or reads their scoring values. The migration is additive and does not delete historical records.
+The consolidated schema includes the Risk Engine V2 policy tables and their indexes. Historical device-trust/adaptive-scoring tables and columns remain in the schema for compatibility with stored history; current application code no longer maps or reads their scoring values. The schema contains no account rows or seed data.

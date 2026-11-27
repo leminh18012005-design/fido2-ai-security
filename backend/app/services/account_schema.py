@@ -18,7 +18,7 @@ def require_account_schema(db: Session) -> None:
     if not account_schema_ready(db):
         raise HTTPException(
             status_code=503,
-            detail="ACCOUNT_MIGRATION_REQUIRED",
+            detail="ACCOUNT_SCHEMA_REQUIRED",
         )
 
 

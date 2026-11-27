@@ -43,7 +43,8 @@ def test_gemini_gets_only_normalized_signals_and_validates_response(monkeypatch)
     prompt = body["contents"][0]["parts"][0]["text"]
     assert '"known_device":false' in prompt
     assert "password" not in prompt.lower()
-    assert seen["request"].get_header("x-goog-api-key") == "secret-key"
+    # urllib normalizes request header names to title case in get_header().
+    assert seen["request"].get_header("X-goog-api-key") == "secret-key"
 
 
 @pytest.mark.parametrize("payload", [

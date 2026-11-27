@@ -118,12 +118,13 @@ function MetricIcon({ label, admin = false, user = false }: { label: string; adm
 type DashboardChartData = { users: number; passkeys: number; devices: number; sessions: number; unreadAlerts: number; risk: { name: string; value: number }[]; logins: { name: string; success: number; failed: number; blocked: number }[]; deviceStates: { name: string; value: number }[]; alertSeverities: { name: string; value: number }[] }
 const chartColors = ['#38bdf8', '#818cf8', '#34d399', '#fbbf24', '#fb7185']
 export function AnalyticsCharts({ title, data, demo, loading, error, onRetry }: { title: string; data: DashboardChartData | null; demo: boolean; loading: boolean; error: string; onRetry?: () => void }) {
-  if (loading) return <div className="analytics-loading">Loading analytics…</div>
-  if (error) return <div className="analytics-error" role="alert">{error}{onRetry && <button onClick={onRetry}>Retry</button>}</div>
+  const { t } = useTranslation()
+  if (loading) return <div className="analytics-loading">{t('common.loading')}</div>
+  if (error) return <div className="analytics-error" role="alert">{error}{onRetry && <button onClick={onRetry}>{t('ui.retry')}</button>}</div>
   if (!data) return null
-  const pie = (heading: string, rows: DashboardChartData['risk']) => <section className="data-card analytics-card"><header>{heading}</header>{rows.length ? <><div className="analytics-plot donut"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={rows} dataKey="value" nameKey="name" innerRadius="55%" outerRadius="78%" paddingAngle={3} animationDuration={450}>{rows.map((row,index)=><Cell key={row.name} fill={chartColors[index%chartColors.length]}/>)}</Pie><Tooltip contentStyle={{background:'var(--surface)',border:'1px solid var(--line)',borderRadius:9,color:'var(--ink)'}}/><Legend/></PieChart></ResponsiveContainer></div></> : <p className="analytics-empty">No data available</p>}</section>
-  const totals = [{name:'Passkeys',value:data.passkeys},{name:'Devices',value:data.devices},{name:'Active sessions',value:data.sessions},{name:'Unread alerts',value:data.unreadAlerts}].filter(item=>item.value>0)
-  return <div className="analytics-section"><div className="analytics-heading"><h2>{title}</h2>{demo && <span className="analytics-demo">DEMO DATA</span>}</div><div className="analytics-grid"><section className="data-card analytics-card"><header>Security resources · current totals</header>{totals.length ? <div className="analytics-plot"><ResponsiveContainer width="100%" height="100%"><BarChart data={totals}><CartesianGrid stroke="var(--chart-grid)" vertical={false}/><XAxis dataKey="name" tick={{fill:'var(--chart-label)',fontSize:11}}/><YAxis allowDecimals={false} tick={{fill:'var(--chart-label)',fontSize:11}}/><Tooltip contentStyle={{background:'var(--surface)',border:'1px solid var(--line)',borderRadius:9,color:'var(--ink)'}}/><Bar dataKey="value" name="Current total" radius={[5,5,0,0]} animationDuration={450}>{totals.map((row,index)=><Cell key={row.name} fill={chartColors[index]}/>)}</Bar></BarChart></ResponsiveContainer></div>:<p className="analytics-empty">No data available</p>}</section>{pie('Risk assessment distribution',data.risk)}<section className="data-card analytics-card"><header>Login activity · recorded attempts</header>{data.logins.length ? <div className="analytics-plot"><ResponsiveContainer width="100%" height="100%"><AreaChart data={data.logins}><CartesianGrid stroke="var(--chart-grid)"/><XAxis dataKey="name" tick={{fill:'var(--chart-label)',fontSize:10}}/><YAxis allowDecimals={false} tick={{fill:'var(--chart-label)',fontSize:10}}/><Tooltip contentStyle={{background:'var(--surface)',border:'1px solid var(--line)',borderRadius:9,color:'var(--ink)'}}/><Legend/><Area dataKey="success" name="Success" stroke="#34d399" fill="#34d399" fillOpacity={.16} animationDuration={450}/><Area dataKey="failed" name="Failed" stroke="#fb7185" fill="#fb7185" fillOpacity={.12}/><Area dataKey="blocked" name="Blocked" stroke="#fbbf24" fill="#fbbf24" fillOpacity={.1}/></AreaChart></ResponsiveContainer></div>:<p className="analytics-empty">No data available</p>}</section>{pie('Device states',data.deviceStates)}{pie('Security alert severity',data.alertSeverities)}</div></div>
+  const pie = (heading: string, rows: DashboardChartData['risk']) => <section className="data-card analytics-card"><header>{heading}</header>{rows.length ? <><div className="analytics-plot donut"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={rows} dataKey="value" nameKey="name" innerRadius="55%" outerRadius="78%" paddingAngle={3} animationDuration={450}>{rows.map((row,index)=><Cell key={row.name} fill={chartColors[index%chartColors.length]}/>)}</Pie><Tooltip contentStyle={{background:'var(--surface)',border:'1px solid var(--line)',borderRadius:9,color:'var(--ink)'}}/><Legend/></PieChart></ResponsiveContainer></div></> : <p className="analytics-empty">{t('ui.noData')}</p>}</section>
+  const totals = [{name:t('nav.passkeys'),value:data.passkeys},{name:t('nav.devices'),value:data.devices},{name:t('ui.activeSessions'),value:data.sessions},{name:t('ui.unreadAlerts'),value:data.unreadAlerts}].filter(item=>item.value>0)
+  return <div className="analytics-section"><div className="analytics-heading"><h2>{title}</h2>{demo && <span className="analytics-demo">{t('ui.demoData')}</span>}</div><div className="analytics-grid"><section className="data-card analytics-card"><header>{t('ui.securityResources')}</header>{totals.length ? <div className="analytics-plot"><ResponsiveContainer width="100%" height="100%"><BarChart data={totals}><CartesianGrid stroke="var(--chart-grid)" vertical={false}/><XAxis dataKey="name" tick={{fill:'var(--chart-label)',fontSize:11}}/><YAxis allowDecimals={false} tick={{fill:'var(--chart-label)',fontSize:11}}/><Tooltip contentStyle={{background:'var(--surface)',border:'1px solid var(--line)',borderRadius:9,color:'var(--ink)'}}/><Bar dataKey="value" name={t('ui.currentTotal')} radius={[5,5,0,0]} animationDuration={450}>{totals.map((row,index)=><Cell key={row.name} fill={chartColors[index]}/>)}</Bar></BarChart></ResponsiveContainer></div>:<p className="analytics-empty">{t('ui.noData')}</p>}</section>{pie(t('ui.riskDistribution'),data.risk)}<section className="data-card analytics-card"><header>{t('ui.loginActivity')}</header>{data.logins.length ? <div className="analytics-plot"><ResponsiveContainer width="100%" height="100%"><AreaChart data={data.logins}><CartesianGrid stroke="var(--chart-grid)"/><XAxis dataKey="name" tick={{fill:'var(--chart-label)',fontSize:10}}/><YAxis allowDecimals={false} tick={{fill:'var(--chart-label)',fontSize:10}}/><Tooltip contentStyle={{background:'var(--surface)',border:'1px solid var(--line)',borderRadius:9,color:'var(--ink)'}}/><Legend/><Area dataKey="success" name={t('pages.status_allow')} stroke="#34d399" fill="#34d399" fillOpacity={.16} animationDuration={450}/><Area dataKey="failed" name={t('pages.status_high')} stroke="#fb7185" fill="#fb7185" fillOpacity={.12}/><Area dataKey="blocked" name={t('pages.status_block')} stroke="#fbbf24" fill="#fbbf24" fillOpacity={.1}/></AreaChart></ResponsiveContainer></div>:<p className="analytics-empty">{t('ui.noData')}</p>}</section>{pie(t('ui.deviceStates'),data.deviceStates)}{pie(t('ui.alertSeverity'),data.alertSeverities)}</div></div>
 }
 
 type RiskChatContext = {
@@ -144,11 +145,30 @@ function toRiskChatContext(result: RiskChatContext | (Pick<RiskResult, 'score' |
   }
 }
 
+function localizeRuntimeMessage(value: string): string {
+  if (i18n.language !== 'vi') return value
+  const exact: Record<string, string> = {
+    'Ready when you are.': 'Hệ thống đã sẵn sàng.', 'Administrator access is required.': 'Yêu cầu quyền quản trị viên.',
+    'Creating your account...': 'Đang tạo tài khoản…', 'Waiting for your authenticator...': 'Đang chờ thiết bị xác thực…',
+    'Verifying your new passkey...': 'Đang xác minh Passkey mới…', 'Passkey registered successfully. You can sign in now.': 'Đã đăng ký Passkey thành công. Bạn có thể đăng nhập.',
+    'Preparing passkey authentication...': 'Đang chuẩn bị xác thực Passkey…', 'Verifying FIDO2 response and evaluating risk...': 'Đang xác minh phản hồi FIDO2 và đánh giá rủi ro…',
+    'Signing in...': 'Đang đăng nhập…', 'Confirm the additional Passkey verification…': 'Hãy xác nhận bước xác minh Passkey bổ sung…',
+    'Additional verification complete. Session created.': 'Đã xác minh bổ sung. Phiên đăng nhập đã được tạo.',
+    'Session revoked. You are signed out.': 'Đã thu hồi phiên đăng nhập. Bạn đã đăng xuất.',
+    'New passkey registered. Sign in with it to create a session.': 'Đã đăng ký Passkey mới. Hãy đăng nhập bằng Passkey này để tạo phiên.',
+    'Admin passkey registered. Sign in with the admin account.': 'Đã đăng ký Passkey quản trị. Hãy đăng nhập bằng tài khoản quản trị.',
+    'FIDO2 verified; risk policy blocked the login.': 'Đã xác minh FIDO2 nhưng chính sách rủi ro đã chặn đăng nhập.',
+    'Password verified; risk policy blocked the login.': 'Đã xác minh mật khẩu nhưng chính sách rủi ro đã chặn đăng nhập.',
+    'Complete the second Passkey verification to create a session.': 'Hãy hoàn tất xác minh Passkey lần thứ hai để tạo phiên đăng nhập.',
+  }
+  return exact[value] ?? value
+}
+
 function errorMessage(error: unknown): string {
   const messages: Record<string, string> = {
     CURRENT_PASSWORD_INVALID: i18n.t('pages.passwordCurrentInvalid'),
     NEW_PASSWORD_MUST_DIFFER: i18n.t('pages.passwordSame'),
-    ACCOUNT_MIGRATION_REQUIRED: 'Cần áp dụng migration tài khoản trước khi dùng chức năng này.',
+    ACCOUNT_SCHEMA_REQUIRED: 'Cơ sở dữ liệu chưa có cấu trúc tài khoản cần thiết.',
     GOOGLE_LOGIN_NOT_CONFIGURED: 'Đăng nhập Google chưa được cấu hình trên máy chủ.',
     GOOGLE_AUTHENTICATION_FAILED: 'Không thể xác thực với Google. Hãy thử lại.',
     GOOGLE_EMAIL_NOT_VERIFIED: 'Google chưa xác minh địa chỉ email này.',
@@ -170,11 +190,11 @@ function errorMessage(error: unknown): string {
   }
   if (axios.isAxiosError(error)) {
     const detail: unknown = error.response?.data?.detail ?? error.response?.data?.message
-    if (typeof detail === 'string') return messages[detail] ?? detail
-    if (Array.isArray(detail)) return detail.map((item) => item.msg ?? 'Invalid request').join('; ')
-    return error.message
+    if (typeof detail === 'string') return localizeRuntimeMessage(messages[detail] ?? detail)
+    if (Array.isArray(detail)) return detail.map((item) => item.msg ?? (i18n.language === 'vi' ? 'Yêu cầu không hợp lệ' : 'Invalid request')).join('; ')
+    return localizeRuntimeMessage(error.message)
   }
-  return error instanceof Error ? error.message : 'Something went wrong.'
+  return error instanceof Error ? localizeRuntimeMessage(error.message) : i18n.language === 'vi' ? 'Đã xảy ra lỗi.' : 'Something went wrong.'
 }
 
 function AppPage({ children, chatContext, engine }: { children: React.ReactNode; chatContext: RiskChatContext | null; engine: 'GEMINI AI' }) {
@@ -182,6 +202,7 @@ function AppPage({ children, chatContext, engine }: { children: React.ReactNode;
 }
 
 function RiskChatWidget({ context, engine }: { context: RiskChatContext | null; engine: 'GEMINI AI' }) {
+  const { t, i18n } = useTranslation()
   const adminMode = window.location.pathname.startsWith('/admin/')
   const [open, setOpen] = useState(false)
   const [input, setInput] = useState('')
@@ -189,6 +210,10 @@ function RiskChatWidget({ context, engine }: { context: RiskChatContext | null; 
   const [thinking, setThinking] = useState(false)
   const generation = useRef(0)
   const chatLogRef = useRef<HTMLDivElement>(null)
+  const dragOrigin = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
+  const resizeOrigin = useRef<{ x: number; y: number; left: number; top: number; width: number; height: number; edge: string } | null>(null)
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null)
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null)
 
   useEffect(() => {
     if (open && chatLogRef.current) {
@@ -207,7 +232,7 @@ function RiskChatWidget({ context, engine }: { context: RiskChatContext | null; 
     setThinking(true)
     try {
       const response = await api.post<{ answer: string }>('/risk/chat', {
-        question,
+        question: (i18n.language === 'vi' ? `Hãy luôn trả lời bằng tiếng Việt. Câu hỏi: ${question}` : question).slice(0, 1000),
         history: messages.slice(-12).map(({ role, text }) => ({ role, content: text })),
       })
       if (requestGeneration === generation.current) {
@@ -228,23 +253,74 @@ function RiskChatWidget({ context, engine }: { context: RiskChatContext | null; 
     setOpen(false)
   }
 
+  function startDragging(event: React.PointerEvent<HTMLDivElement>) {
+    if ((event.target as HTMLElement).closest('button')) return
+    const rect = event.currentTarget.closest('aside')?.getBoundingClientRect()
+    if (!rect) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragOrigin.current = { x: event.clientX, y: event.clientY, left: rect.left, top: rect.top }
+  }
+
+  function dragChat(event: React.PointerEvent<HTMLDivElement>) {
+    if (!dragOrigin.current) return
+    const origin = dragOrigin.current
+    const widget = event.currentTarget.closest('aside')
+    const rect = widget?.getBoundingClientRect()
+    const width = rect?.width ?? 380
+    const height = rect?.height ?? 440
+    setPosition({
+      left: Math.max(0, Math.min(window.innerWidth - width, origin.left + event.clientX - origin.x)),
+      top: Math.max(0, Math.min(window.innerHeight - height, origin.top + event.clientY - origin.y)),
+    })
+  }
+
+  function startResizing(event: React.PointerEvent<HTMLDivElement>) {
+    event.preventDefault()
+    event.stopPropagation()
+    const rect = event.currentTarget.closest('aside')?.getBoundingClientRect()
+    if (!rect) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    resizeOrigin.current = { x: event.clientX, y: event.clientY, left: rect.left, top: rect.top, width: rect.width, height: rect.height, edge: event.currentTarget.dataset.edge ?? 'se' }
+  }
+
+  function resizeChat(event: React.PointerEvent<HTMLDivElement>) {
+    const origin = resizeOrigin.current
+    if (!origin) return
+    event.preventDefault()
+    const dx = event.clientX - origin.x
+    const dy = event.clientY - origin.y
+    const minWidth = 300
+    const minHeight = 260
+    let width = origin.width
+    let height = origin.height
+    let left = origin.left
+    let top = origin.top
+    if (origin.edge.includes('e')) width = Math.min(window.innerWidth - left, Math.max(minWidth, origin.width + dx))
+    if (origin.edge.includes('s')) height = Math.min(window.innerHeight - top, Math.max(minHeight, origin.height + dy))
+    if (origin.edge.includes('w')) { width = Math.min(origin.left + origin.width, Math.max(minWidth, origin.width - dx)); left = origin.left + origin.width - width }
+    if (origin.edge.includes('n')) { height = Math.min(origin.top + origin.height, Math.max(minHeight, origin.height - dy)); top = origin.top + origin.height - height }
+    setSize({ width, height })
+    setPosition({ left, top })
+  }
+
   if (!sessionStorage.getItem('session_token')) return null
 
   return <>
-    {!open && <button type="button" className={`login-risk-chat-launcher${adminMode ? ' admin-chat-launcher' : ''}`} aria-label="Open risk assistant chat" onClick={() => setOpen(true)}>
+    {!open && <button type="button" className={`login-risk-chat-launcher${adminMode ? ' admin-chat-launcher' : ''}`} aria-label={t('chat.open')} title={t('chat.open')} onClick={() => setOpen(true)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6a7.5 7.5 0 1 1 17-3.5Z" /></svg>
     </button>}
-    {open && <aside className={`login-risk-chat-widget${adminMode ? ' admin-chat-widget' : ''}`} aria-label="Risk assessment chat">
-      <div className="login-risk-chat-heading"><div><strong>Security Copilot</strong><span>{context ? `Hỗ trợ dựa trên đánh giá rủi ro · ${engine}` : `Trợ lý FIDO2 và bảo mật tài khoản · ${engine}`}</span></div><button type="button" aria-label="Close risk assistant" onClick={closeChat}>×</button></div>
+    {open && <aside className={`login-risk-chat-widget${adminMode ? ' admin-chat-widget' : ''}`} aria-label={t('chat.title')} style={{ ...(position ? { left: position.left, top: position.top, right: 'auto', bottom: 'auto' } : {}), ...(size ? { width: size.width, height: size.height } : {}) }}>
+      <div className="login-risk-chat-heading" onPointerDown={startDragging} onPointerMove={dragChat} onPointerUp={() => { dragOrigin.current = null }} onPointerCancel={() => { dragOrigin.current = null }}><div><strong>{t('chat.title')}</strong><span>{context ? t('chat.riskHelp', { engine }) : t('chat.securityHelp', { engine })}</span></div><button type="button" aria-label={t('chat.close')} title={t('chat.close')} onClick={closeChat}>×</button></div>
       <div ref={chatLogRef} className="login-risk-chat-log" role="log" aria-live="polite">
-        {messages.length === 0 && <p className="risk-chat-welcome">{context ? 'Hãy hỏi về điểm số, mức rủi ro hoặc quyết định đăng nhập.' : 'Xin chào! Hãy hỏi về FIDO2, passkey hoặc bảo mật tài khoản.'}</p>}
+        {messages.length === 0 && <p className="risk-chat-welcome">{context ? t('chat.riskWelcome') : t('chat.securityWelcome')}</p>}
         {messages.map((chatMessage, index) => <p key={`${index}-${chatMessage.role}`} className={`risk-chat-message ${chatMessage.role}`}><strong>{chatMessage.role === 'user' ? 'Bạn' : 'Trợ lý'}</strong>{chatMessage.text}</p>)}
         {thinking && <p className="risk-chat-message assistant thinking" role="status"><strong>Trợ lý</strong><span>Đang phân tích<span className="thinking-dots">...</span></span></p>}
       </div>
       <form className="risk-chat-form" onSubmit={sendMessage}>
-        <input aria-label="Ask the security assistant" value={input} onChange={(event) => setInput(event.target.value)} placeholder="Nhập câu hỏi…" maxLength={1000} disabled={thinking} />
-        <button type="submit" disabled={!input.trim() || thinking}>Gửi</button>
+        <input aria-label={t('chat.input')} value={input} onChange={(event) => setInput(event.target.value)} placeholder={t('chat.placeholder')} maxLength={1000} disabled={thinking} />
+        <button type="submit" disabled={!input.trim() || thinking}>{t('chat.send')}</button>
       </form>
+      {['n','e','s','w','ne','nw','se','sw'].map((edge) => <div key={edge} className={`risk-chat-resizer ${edge}`} data-edge={edge} role="separator" aria-label={t('chat.resize')} onPointerDown={startResizing} onPointerMove={resizeChat} onPointerUp={() => { resizeOrigin.current = null }} onPointerCancel={() => { resizeOrigin.current = null }} />)}
     </aside>}
   </>
 }
@@ -310,7 +386,7 @@ function Application() {
   const [result, setResult] = useState<RiskResult | null>(null)
   const [chatContext, setChatContext] = useState<RiskChatContext | null>(null)
   const [loginRiskDetailsOpen, setLoginRiskDetailsOpen] = useState(false)
-  const [message, setMessage] = useState('Ready when you are.')
+  const [message, setMessage] = useState(localizeRuntimeMessage('Ready when you are.'))
   const [busy, setBusy] = useState(false)
   const [activeSession, setActiveSession] = useState(sessionStorage.getItem('session_id') ?? '')
   const [successPopup, setSuccessPopup] = useState('')
@@ -385,7 +461,7 @@ function Application() {
       if (path.startsWith('/admin/') && response.data.role !== 'admin') {
         window.history.replaceState({}, '', '/dashboard')
         setPath('/dashboard')
-        setMessage('Administrator access is required.')
+        setMessage(localizeRuntimeMessage('Administrator access is required.'))
       } else if (needsSetup) {
         const setupPath = response.data.role === 'admin' ? '/admin/profile' : '/profile'
         if (path !== setupPath) {
@@ -427,8 +503,8 @@ function Application() {
   }
 
   function passkeyEnvironmentError(): string | null {
-    if (!window.isSecureContext) return 'Passkeys require HTTPS on a trusted domain. localhost is secure only on this device.'
-    if (!('PublicKeyCredential' in window)) return 'This browser does not expose WebAuthn. Try an updated browser that supports passkeys.'
+    if (!window.isSecureContext) return t('ui.passkeysRequireHttps')
+    if (!('PublicKeyCredential' in window)) return t('ui.browserNoWebauthn')
     return null
   }
 
@@ -436,7 +512,7 @@ function Application() {
     const environmentError = passkeyEnvironmentError()
     if (environmentError) { setMessage(environmentError); return }
     setBusy(true)
-    setMessage('Creating your account...')
+    setMessage(localizeRuntimeMessage('Creating your account...'))
     setResult(null)
     setChatContext(null)
     setLoginRiskDetailsOpen(false)
@@ -448,14 +524,14 @@ function Application() {
         setUserId(createdUserId)
         setRecoveryCode(account.data.recovery_code)
       }
-      setMessage('Waiting for your authenticator...')
+      setMessage(localizeRuntimeMessage('Waiting for your authenticator...'))
       const options = await api.post('/auth/passkey/register/options', { user_id: createdUserId })
       const credential = await startRegistration({ optionsJSON: options.data })
-      setMessage('Verifying your new passkey...')
+      setMessage(localizeRuntimeMessage('Verifying your new passkey...'))
       const verified = await api.post('/auth/passkey/register/verify', { user_id: createdUserId, credential })
       if (verified.data.recovery_code) setRecoveryCode(verified.data.recovery_code)
       setMode('login')
-      setMessage('Passkey registered successfully. You can sign in now.')
+      setMessage(localizeRuntimeMessage('Passkey registered successfully. You can sign in now.'))
       showSuccess('Đăng ký Passkey thành công.')
     } catch (error) {
       setMessage(errorMessage(error))
@@ -468,20 +544,20 @@ function Application() {
     const environmentError = passkeyEnvironmentError()
     if (environmentError) { setMessage(environmentError); return }
     setBusy(true)
-    setMessage('Preparing passkey authentication...')
+    setMessage(localizeRuntimeMessage('Preparing passkey authentication...'))
     setResult(null)
     setChatContext(null)
     setLoginRiskDetailsOpen(false)
     try {
       const options = await api.post('/auth/passkey/login/options', { username })
-      setMessage('Waiting for your authenticator...')
+      setMessage(localizeRuntimeMessage('Waiting for your authenticator...'))
       const credential = await startAuthentication({ optionsJSON: options.data })
-      setMessage('Verifying FIDO2 response and evaluating risk...')
+      setMessage(localizeRuntimeMessage('Verifying FIDO2 response and evaluating risk...'))
       const response = await api.post<RiskResult>('/auth/passkey/login/verify', { username, credential })
       sessionStorage.setItem('login_risk_data', JSON.stringify(response.data))
       setResult(response.data)
       setChatContext(toRiskChatContext(response.data))
-      setMessage(response.data.message)
+      setMessage(localizeRuntimeMessage(response.data.message))
       if (response.data.access_token && response.data.session_id) {
         sessionStorage.setItem('session_token', response.data.access_token)
         sessionStorage.setItem('session_id', response.data.session_id)
@@ -502,7 +578,7 @@ function Application() {
     async function submitPassword() {
     const registering = mode === 'register'
     setBusy(true)
-    setMessage(registering ? 'Creating your account...' : 'Signing in...')
+    setMessage(localizeRuntimeMessage(registering ? 'Creating your account...' : 'Signing in...'))
     try {
       const response = registering
         ? await api.post('/auth/password/register', { username, email, display_name: displayName, password, confirm_password: confirmPassword })
@@ -531,14 +607,14 @@ function Application() {
 
       if (data.action === 'BLOCK') {
         setResult(data)
-        setMessage(data.message || 'Đăng nhập bị chặn bởi chính sách rủi ro.')
+        setMessage(localizeRuntimeMessage(data.message || 'Đăng nhập bị chặn bởi chính sách rủi ro.'))
         return
       }
       
       if (data.action === 'STEP_UP') {
         setResult(data)
         if (data.step_up_challenge_id) setStepUpId(data.step_up_challenge_id)
-        setMessage(data.message || 'Yêu cầu xác thực bổ sung bằng Passkey.')
+        setMessage(localizeRuntimeMessage(data.message || 'Yêu cầu xác thực bổ sung bằng Passkey.'))
         return
       }
 
@@ -558,7 +634,7 @@ function Application() {
     if (!result?.step_up_options || !stepUpId) return
     setBusy(true)
     try {
-      setMessage('Confirm the additional Passkey verification…')
+      setMessage(localizeRuntimeMessage('Confirm the additional Passkey verification…'))
       const credential = await startAuthentication({ optionsJSON: result.step_up_options })
       const response = await api.post('/auth/step-up/passkey/verify', { step_up_challenge_id: stepUpId, credential })
       const token: string = response.data.access_token
@@ -569,7 +645,7 @@ function Application() {
       const needsSetup = Boolean(response.data.requires_password_setup)
       setRequiresPasswordSetup(needsSetup)
       setStepUpId('')
-      setMessage('Additional verification complete. Session created.')
+      setMessage(localizeRuntimeMessage('Additional verification complete. Session created.'))
       navigate(needsSetup ? response.data.role === 'admin' ? '/admin/profile' : '/profile' : response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard')
       showSuccess('Xác minh bổ sung thành công.')
     } catch (error) {
@@ -590,7 +666,7 @@ function Application() {
       setActiveSession('')
       setRequiresPasswordSetup(false)
       setChatContext(null)
-      setMessage('Session revoked. You are signed out.')
+      setMessage(localizeRuntimeMessage('Session revoked. You are signed out.'))
       navigate('/login')
     } catch (error) {
       setMessage(errorMessage(error))
@@ -600,7 +676,7 @@ function Application() {
   }
 
   if (isProtectedPath(path) && authChecking) {
-    return <div className="app-shell"><main className="layout"><p role="status">Checking your session...</p></main></div>
+    return <div className="app-shell"><main className="layout"><p role="status">{t('ui.checkingSession')}</p></main></div>
   }
 
   if (path === '/recovery') return <AppPage chatContext={chatContext} engine={riskEngine}><RecoveryPanel onBack={() => navigate('/login')} /></AppPage>
@@ -614,7 +690,7 @@ function Application() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <a className="brand" href="#home" aria-label="FIDO2 Security home"><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a>
+        <a className="brand" href="#home" aria-label={t('ui.securityHome')}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a>
         <div className="topbar-right">
           <LanguageSwitcher />
           <ThemeSwitcher />
@@ -625,15 +701,15 @@ function Application() {
 
       <main className="layout" id="home">
         <section className="hero-column">
-          <div className="eyebrow"><span className="eyebrow-line" /> PASSWORDLESS SECURITY</div>
+          <div className="eyebrow"><span className="eyebrow-line" /> {t('pages.oneTap')}</div>
           <h1>{t('pages.hero')}<br /><span>{t('pages.trustedIdentity')}</span></h1>
           <p className="hero-copy">{t('pages.heroCopy')}</p>
-          <div className="flow-card" aria-label="Authentication flow">
-            <div className="flow-step"><span className="flow-icon">01</span><span><b>Verify your passkey</b><small>Origin, challenge and signature</small></span><i>✓</i></div><div className="flow-connector" />
-            <div className="flow-step"><span className="flow-icon">02</span><span><b>Assess login risk</b><small>{riskEngine} engine</small></span><i>✓</i></div><div className="flow-connector" />
-            <div className="flow-step"><span className="flow-icon">03</span><span><b>Protect the session</b><small>Allow, verify more, or block</small></span><i>✓</i></div>
+          <div className="flow-card" aria-label={t('ui.authFlow')}>
+            <div className="flow-step"><span className="flow-icon">01</span><span><b>{t('ui.verifyPasskey')}</b><small>{t('ui.originChallenge')}</small></span><i>✓</i></div><div className="flow-connector" />
+            <div className="flow-step"><span className="flow-icon">02</span><span><b>{t('ui.assessRisk')}</b><small>{riskEngine} · {t('ui.riskEngine')}</small></span><i>✓</i></div><div className="flow-connector" />
+            <div className="flow-step"><span className="flow-icon">03</span><span><b>{t('ui.protectSession')}</b><small>{t('ui.allowVerifyBlock')}</small></span><i>✓</i></div>
           </div>
-          <div className="trust-note"><span className="lock-icon">⌑</span><span>Your private key stays on your authenticator.<br /><b>This server stores only its public key.</b></span></div>
+          <div className="trust-note"><span className="lock-icon">⌑</span><span>{t('ui.privateKey')}<br /><b>{t('ui.publicKey')}</b></span></div>
         </section>
 
         <section className="auth-column">
@@ -647,18 +723,18 @@ function Application() {
               {mode === 'register' && <><label htmlFor="displayName">{t('auth.displayName')}</label><input id="displayName" autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder={t('auth.displayName')} required /></>}
               {method === 'password' && <><label htmlFor="password">{t('auth.password')}</label><input id="password" type={showPassword ? 'text' : 'password'} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} minLength={mode === 'register' ? 12 : 1} maxLength={128} required /><button type="button" className="recovery-link" aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}>{showPassword ? t('auth.hidePassword') : t('auth.showPassword')}</button>{mode === 'register' && <><label htmlFor="confirmPassword">{t('auth.confirmPassword')}</label><input id="confirmPassword" type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={12} maxLength={128} required /></>}</>}
               
-              {method === 'passkey' && mode === 'login' && riskEngine === 'GEMINI AI' && <p className="field-hint">{geminiConfigured ? 'Gemini analyzes risk automatically after Passkey verification.' : 'Gemini is selected, but GEMINI_API_KEY is not configured in the backend.'}</p>}
+              {method === 'passkey' && mode === 'login' && riskEngine === 'GEMINI AI' && <p className="field-hint">{geminiConfigured ? t('ui.geminiAutomatic') : t('ui.geminiMissing')}</p>}
               
               <button className="primary-button" type="submit" disabled={busy || (method === 'password' ? !username || !password || (mode === 'register' && (!email || !displayName || !confirmPassword)) : mode === 'login' ? !username : !username || !email || !displayName)}><span>{busy ? t('auth.pleaseWait') : method === 'password' ? mode === 'login' ? t('auth.signIn') : t('auth.createPasswordAccount') : mode === 'login' ? t('auth.continuePasskey') : t('auth.createPasskey')}</span><span aria-hidden="true">↗</span></button>
             </form>
             {googleAvailable && <button className="recovery-link" type="button" onClick={() => { window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/start` }}>{t('pages.google')}</button>}
             <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
-            {userId && <div className="account-note">Account ID <code>{userId}</code></div>}
+            {userId && <div className="account-note">{t('ui.accountId')} <code>{userId}</code></div>}
             {recoveryCode && <div className="recovery-code-note"><b>{t('pages.saveRecovery')}</b><code>{recoveryCode}</code><small>{t('pages.hashOnly')}</small><button type="button" className="recovery-link" onClick={() => setRecoveryCode('')}>{t('pages.savedHide')}</button></div>}
             {mode === 'login' && <button className="recovery-link" type="button" onClick={() => navigate('/recovery')}>{t('pages.recover')}</button>}
             {mode === 'login' && <button className="recovery-link admin-setup-link" type="button" onClick={() => navigate('/admin/setup')}>{t('pages.adminSetup')}</button>}
             
-            {result && <section className={`risk-panel ${riskClass} login-risk-panel`} aria-label="Risk assessment result. Click to view statistics and chat." aria-expanded={loginRiskDetailsOpen} tabIndex={0} onClick={(event) => {
+            {result && <section className={`risk-panel ${riskClass} login-risk-panel`} aria-label={t('ui.riskResultDetails')} aria-expanded={loginRiskDetailsOpen} tabIndex={0} onClick={(event) => {
               const target = event.target
               if (target instanceof Element && target.closest('button, input, form, .login-risk-details')) return
               toggleLoginRiskDetails()
@@ -668,30 +744,30 @@ function Application() {
                 toggleLoginRiskDetails()
               }
             }}>
-              <div className="risk-topline"><span>RISK ASSESSMENT</span><span className="risk-level">{result.risk_level}</span></div>
-              <div className="risk-score-row"><strong>{Math.round(result.score)}<small>/100</small></strong><div><span>Decision</span><b>{result.action}</b></div></div>
+              <div className="risk-topline"><span>{t('ui.riskAssessment')}</span><span className="risk-level">{t(`pages.riskLevel_${result.risk_level.toLowerCase()}`)}</span></div>
+              <div className="risk-score-row"><strong>{Math.round(result.score)}<small>/100</small></strong><div><span>{t('ui.decision')}</span><b>{t(`pages.riskDecision_${result.action}`)}</b></div></div>
               <div className="risk-meter"><span style={{ width: `${result.score}%` }} /></div><p>{result.engine ?? 'HYBRID RULE + AI'} · {result.explanation ?? result.message}</p>
-              {result.action === 'STEP_UP' && result.step_up_challenge_id && result.step_up_options && <div className="otp-box"><b>Second Passkey verification required</b><p>Complete another user-verified Passkey assertion to create this session.</p><button className="primary-button compact" onClick={() => void verifyPasskeyStepUp()} disabled={busy}>{busy ? 'Verifying…' : 'Verify with Passkey'}</button></div>}
-              {(result.session_id || activeSession) && <div className="session-note"><span className="session-dot" /> Session active · {(result.session_id ?? activeSession).slice(0, 8)}…</div>}
-              <span className="risk-click-hint">{loginRiskDetailsOpen ? 'Click to hide details' : 'Click to view statistics and open chat'} ↘</span>
+              {result.action === 'STEP_UP' && result.step_up_challenge_id && result.step_up_options && <div className="otp-box"><b>{t('ui.secondPasskey')}</b><p>{t('ui.completePasskey')}</p><button className="primary-button compact" onClick={() => void verifyPasskeyStepUp()} disabled={busy}>{busy ? t('ui.verifying') : t('ui.verifyWithPasskey')}</button></div>}
+              {(result.session_id || activeSession) && <div className="session-note"><span className="session-dot" /> {t('ui.sessionActive')} · {(result.session_id ?? activeSession).slice(0, 8)}…</div>}
+              <span className="risk-click-hint">{loginRiskDetailsOpen ? t('ui.clickHide') : t('ui.clickDetails')} ↘</span>
               {loginRiskDetailsOpen && <div className="login-risk-details">
                 <div className="assessment-stats">
-                  <div><span>Risk Engine V2 score</span><strong>{Math.round(result.score)} / 100</strong></div>
-                  {result.risk_v2 && <div><span>Gemini contribution</span><strong>{result.risk_v2.ai_points}/{result.risk_v2.ai_max_points}</strong></div>}
-                  <div><span>Risk level</span><strong>{result.risk_level}</strong></div>
-                  <div><span>Decision</span><strong>{result.action}</strong></div>
-                  <div><span>Risk engine</span><strong>{result.engine ?? riskEngine}</strong></div>
-                  <div><span>Session</span><strong>{result.session_id || activeSession ? 'Active' : 'Not created'}</strong></div>
-                  <div><span>Step-up verification</span><strong>{result.step_up_required ? 'Required' : 'Not required'}</strong></div>
+                  <div><span>{t('ui.riskEngineScore')}</span><strong>{Math.round(result.score)} / 100</strong></div>
+                  {result.risk_v2 && <div><span>{t('ui.geminiContribution')}</span><strong>{result.risk_v2.ai_points}/{result.risk_v2.ai_max_points}</strong></div>}
+                  <div><span>{t('ui.riskLevel')}</span><strong>{t(`pages.riskLevel_${result.risk_level.toLowerCase()}`)}</strong></div>
+                  <div><span>{t('ui.decision')}</span><strong>{t(`pages.riskDecision_${result.action}`)}</strong></div>
+                  <div><span>{t('ui.riskEngine')}</span><strong>{result.engine ?? riskEngine}</strong></div>
+                  <div><span>{t('ui.session')}</span><strong>{result.session_id || activeSession ? t('ui.active') : t('ui.notCreated')}</strong></div>
+                  <div><span>{t('ui.stepUpVerification')}</span><strong>{result.step_up_required ? t('ui.required') : t('ui.notRequired')}</strong></div>
                 </div>
-                <div className="assessment-explanation"><span>Assessment explanation</span><p>{result.explanation ?? result.message}</p></div>
+                <div className="assessment-explanation"><span>{t('ui.assessmentExplanation')}</span><p>{result.explanation ?? result.message}</p></div>
               </div>}
             </section>}
           </div>
-          <div className="card-foot"><span>Protected by WebAuthn</span><span>LOCALHOST · FIDO2</span></div>
+          <div className="card-foot"><span>{t('ui.protectedWebauthn')}</span><span>LOCALHOST · FIDO2</span></div>
         </section>
       </main>
-      <footer className="footer"><span>FIDO GUARD <i>·</i> PASSKEY SECURITY CONSOLE</span><span>BUILT FOR TRUST, DESIGNED FOR PEOPLE</span></footer>
+      <footer className="footer"><span>FIDO GUARD <i>·</i> {t('ui.consoleFooter')}</span><span>{t('ui.builtTrust')}</span></footer>
       <RiskChatWidget context={chatContext} engine={riskEngine} />
       {successPopup && <SuccessDialog message={successPopup} onClose={() => setSuccessPopup('')} />}
     </div>
@@ -701,9 +777,10 @@ function Application() {
 export default function App() { return <ThemeProvider><Application /></ThemeProvider> }
 
 function RecoveryPanel({ onBack }: { onBack: () => void }) {
+  const { t } = useTranslation()
   const [username, setUsername] = useState('')
   const [code, setCode] = useState('')
-  const [message, setMessage] = useState('Recovery will register a new passkey and will not create a session.')
+  const [message, setMessage] = useState(t('ui.recoveryInstruction'))
   const [busy, setBusy] = useState(false)
   async function recover() {
     setBusy(true)
@@ -711,15 +788,16 @@ function RecoveryPanel({ onBack }: { onBack: () => void }) {
       const response = await api.post('/auth/recovery', { username, code })
       const credential = await startRegistration({ optionsJSON: response.data.options })
       const verified = await api.post('/auth/passkey/register/verify', { user_id: response.data.user_id, credential })
-      setMessage(verified.data.recovery_code ? `New passkey registered. Save this new recovery code: ${verified.data.recovery_code}` : 'New passkey registered. Sign in with it to create a session.')
+      setMessage(verified.data.recovery_code ? `${i18n.t('ui.newPasskeyRecovery')}: ${verified.data.recovery_code}` : localizeRuntimeMessage('New passkey registered. Sign in with it to create a session.'))
     } catch (error) { setMessage(errorMessage(error)) } finally { setBusy(false) }
   }
-  return <div className="app-shell"><header className="topbar"><a className="brand" href="/login" onClick={(event) => { event.preventDefault(); onBack() }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><span className="demo-chip"><span className="pulse-dot" /> ACCOUNT RECOVERY</span></header><main className="recovery-layout"><div className="eyebrow"><span className="eyebrow-line" /> RECOVERY · NO SESSION CREATED</div><h1>Prove it’s<br /><span>your account.</span></h1><p className="hero-copy">Use your saved one-time recovery code to register a new passkey. The old passkey is not reactivated.</p><section className="auth-card recovery-card"><label htmlFor="recoveryUser">Username or email</label><input id="recoveryUser" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" /><label htmlFor="recoveryCode">Recovery code</label><input id="recoveryCode" value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" /><button className="primary-button" onClick={() => void recover()} disabled={busy || !username || !code}>{busy ? 'Please wait…' : 'Verify code & create a new passkey'}<span>↗</span></button><div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div><button className="back-link" onClick={onBack}>← Back to sign in</button></section></main><footer className="footer"><span>RECOVERY CODE IS HASHED AT REST</span><span>PASSKEY REQUIRED BEFORE SIGN IN</span></footer></div>
+  return <div className="app-shell"><header className="topbar"><a className="brand" href="/login" onClick={(event) => { event.preventDefault(); onBack() }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><span className="demo-chip"><span className="pulse-dot" /> {t('ui.accountRecovery')}</span></header><main className="recovery-layout"><div className="eyebrow"><span className="eyebrow-line" /> {t('ui.recoveryNoSession')}</div><h1>{t('ui.proveAccount')}</h1><p className="hero-copy">{t('ui.recoveryInstruction')}</p><section className="auth-card recovery-card"><label htmlFor="recoveryUser">{t('ui.usernameEmail')}</label><input id="recoveryUser" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" /><label htmlFor="recoveryCode">{t('ui.recoveryCode')}</label><input id="recoveryCode" value={code} onChange={(event) => setCode(event.target.value)} autoComplete="off" /><button className="primary-button" onClick={() => void recover()} disabled={busy || !username || !code}>{busy ? t('ui.pleaseWait') : t('ui.verifyCreatePasskey')}<span>↗</span></button><div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div><button className="back-link" onClick={onBack}>{t('ui.backSignIn')}</button></section></main><footer className="footer"><span>{t('ui.recoveryHashed')}</span><span>{t('ui.passkeyBeforeSignIn')}</span></footer></div>
 }
 
 function AdminSetupPanel({ onBack }: { onBack: () => void }) {
+  const { t } = useTranslation()
   const [setupToken, setSetupToken] = useState('')
-  const [message, setMessage] = useState('Enter the local ADMIN_SETUP_TOKEN configured in backend/.env.')
+  const [message, setMessage] = useState(t('ui.enterSetupToken'))
   const [busy, setBusy] = useState(false)
   async function setup() {
     setBusy(true)
@@ -727,10 +805,10 @@ function AdminSetupPanel({ onBack }: { onBack: () => void }) {
       const options = await api.post('/auth/passkey/register/options', { username: 'admin', setup_token: setupToken })
       const credential = await startRegistration({ optionsJSON: options.data })
       const verified = await api.post('/auth/passkey/register/verify', { username: 'admin', credential })
-      setMessage(verified.data.recovery_code ? `Admin passkey registered. Save this one-time recovery code: ${verified.data.recovery_code}` : 'Admin passkey registered. Sign in with the admin account.')
+      setMessage(verified.data.recovery_code ? `${t('ui.adminPasskeyRegistered')} ${t('pages.saveRecovery')}: ${verified.data.recovery_code}` : t('ui.adminPasskeySignIn'))
     } catch (error) { setMessage(errorMessage(error)) } finally { setBusy(false) }
   }
-  return <div className="app-shell"><header className="topbar"><a className="brand" href="/login" onClick={(event) => { event.preventDefault(); onBack() }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><span className="demo-chip"><span className="pulse-dot" /> ADMIN ENROLLMENT</span></header><main className="recovery-layout"><div className="eyebrow"><span className="eyebrow-line" /> ONE-TIME LOCAL SETUP</div><h1>Enroll the<br /><span>administrator.</span></h1><p className="hero-copy">This setup token is checked by the backend and is never stored in the browser.</p><section className="auth-card recovery-card"><label htmlFor="adminSetupToken">Admin setup token</label><input id="adminSetupToken" type="password" autoComplete="off" value={setupToken} onChange={(event) => setSetupToken(event.target.value)} /><button className="primary-button" onClick={() => void setup()} disabled={busy || !setupToken}>{busy ? 'Please wait…' : 'Register admin passkey'}<span>↗</span></button><div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div><button className="back-link" onClick={onBack}>← Back to sign in</button></section></main><footer className="footer"><span>ADMIN ROLE IS ASSIGNED ONLY BY DATABASE SEED</span><span>REAL WEBAUTHN CREDENTIAL REQUIRED</span></footer></div>
+  return <div className="app-shell"><header className="topbar"><a className="brand" href="/login" onClick={(event) => { event.preventDefault(); onBack() }}><span className="brand-mark">F</span><span>FIDO<span className="brand-muted">GUARD</span></span></a><span className="demo-chip"><span className="pulse-dot" /> {t('ui.enrollAdmin')}</span></header><main className="recovery-layout"><div className="eyebrow"><span className="eyebrow-line" /> {t('ui.oneTimeSetup')}</div><h1>{t('ui.registerAdministrator')}</h1><p className="hero-copy">{t('ui.tokenVerified')}</p><section className="auth-card recovery-card"><label htmlFor="adminSetupToken">{t('ui.setupTokenLabel')}</label><input id="adminSetupToken" type="password" autoComplete="off" value={setupToken} onChange={(event) => setSetupToken(event.target.value)} /><button className="primary-button" onClick={() => void setup()} disabled={busy || !setupToken}>{busy ? t('ui.pleaseWait') : t('ui.registerAdminPasskey')}<span>↗</span></button><div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div><button className="back-link" onClick={onBack}>{t('ui.backSignIn')}</button></section></main><footer className="footer"><span>{t('ui.adminRoleSeed')}</span><span>{t('ui.webauthnRequired')}</span></footer></div>
 }
 
 function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPasswordSetupComplete }: { path: string; onNavigate: (path: string) => void; onSignOut: () => Promise<void>; requiresPasswordSetup: boolean; onPasswordSetupComplete: () => void }) {
@@ -757,22 +835,22 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
           if (alive) setMessage(t('notifications.subtitle'))
         } else if (path === '/dashboard') {
           const summaryResponse = await api.get('/dashboard')
-          if (alive) { setSummary(summaryResponse.data); setMessage('Your account security overview.') }
+          if (alive) { setSummary(summaryResponse.data); setMessage(t('ui.accountOverview')) }
         } else if (path === '/passkeys') {
           const response = await api.get('/auth/passkeys')
-          if (alive) { setData(response.data); setMessage(`${response.data.length} passkey(s) on this account.`) }
+          if (alive) { setData(response.data); setMessage(t('ui.passkeyCount', { count: response.data.length })) }
         } else if (path === '/devices') {
           const response = await api.get('/devices')
-          if (alive) { setData(response.data); setMessage(`${response.data.length} registered device(s).`) }
+          if (alive) { setData(response.data); setMessage(t('ui.deviceCount', { count: response.data.length })) }
         } else if (path === '/sessions') {
           const response = await api.get('/sessions')
-          if (alive) { setData(response.data); setMessage(`${response.data.filter((item: Record<string, unknown>) => item.active).length} active session(s).`) }
+          if (alive) { setData(response.data); setMessage(t('ui.sessionCount', { count: response.data.filter((item: Record<string, unknown>) => item.active).length })) }
         } else if (path === '/security-center') {
           const [response, methodology] = await Promise.all([api.get('/security/overview'), api.get('/security/scoring-methodology')])
           if (alive) { setSecurityOverview(response.data); setSecurityMethodology(methodology.data); setMessage(t('pages.securitySignalsLoaded')) }
         } else {
           const [historyResponse, alertResponse] = await Promise.all([api.get('/security/login-history'), api.get('/security/alerts')])
-          if (alive) { setHistory(historyResponse.data); setData(alertResponse.data); setMessage('Recent sign-ins and security alerts.') }
+          if (alive) { setHistory(historyResponse.data); setData(alertResponse.data); setMessage(t('ui.recentSignInsAlerts')) }
         }
       } catch (error) {
         if (alive) setMessage(errorMessage(error))
@@ -788,7 +866,7 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
       const options = await api.post('/auth/passkey/add/options')
       const credential = await startRegistration({ optionsJSON: options.data })
       await api.post('/auth/passkey/add/verify', { user_id: profile?.id, credential })
-      setMessage('Additional passkey registered successfully.')
+      setMessage(t('ui.passkeyRegisteredSuccess'))
       setReload((value) => value + 1)
     } catch (error) { setMessage(errorMessage(error)) } finally { setBusy(false) }
   }
@@ -809,9 +887,9 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
       <main className="console-content"><div className="console-heading"><div><div className="section-kicker">{t('pages.console')}</div><h1>{title[path] ?? t('pages.accountDetails')}</h1><p>{profile ? `${t('pages.signedIn')} ${String(profile.display_name)} · ${profile.role === 'admin' ? t('nav.admin') : t('pages.userRoleLabel')}` : t('pages.protections')}</p></div>{path === '/security-center' && <button className="danger-button" onClick={() => setLockdownTarget({ name: t('pages.entireAccount') })}>{t('pages.emergencyLockdown')}</button>}{path === '/passkeys' && <button className="primary-button compact" onClick={() => void addPasskey()} disabled={busy}>{t('pages.addPasskey')}</button>}{path === '/sessions' && <button className="danger-button" onClick={() => void doAction(() => api.post('/sessions/logout-all'), t('pages.logoutAll'))} disabled={busy}>{t('pages.logoutAll')}</button>}</div>
         {requiresPasswordSetup && <div className="password-required-banner" role="alert"><strong>{t('pages.passwordRequired')}</strong><span>{t('pages.passwordRequiredCopy')}</span><button onClick={() => onNavigate('/profile')}>{t('pages.setupNow')}</button></div>}
         <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
-        {path === '/dashboard' && summary && <><div className="metric-grid">{[['Passkeys', summary.passkeys], ['Devices', summary.devices], ['Active sessions', summary.active_sessions], ['Unread alerts', summary.unread_alerts]].map(([label, value]) => <div className="metric-card" key={String(label)}><span className="metric-label"><MetricIcon label={String(label)} user />{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}</div><section className="data-card"><div className="data-card-heading">Account details</div><div className="profile-row"><span>Username</span><b>{String(profile?.username ?? '')}</b></div><div className="profile-row"><span>Email</span><b>{String(profile?.email ?? '')}</b></div><div className="profile-row"><span>Account status</span><b>{String(profile?.status ?? '')}</b></div><div className="profile-row"><span>Last successful login</span><b>{String(summary.last_successful_login ?? 'No successful login recorded')}</b></div></section></>}
+        {path === '/dashboard' && summary && <><div className="metric-grid">{[[t('nav.passkeys'), summary.passkeys], [t('nav.devices'), summary.devices], [t('pages.activeSessionsMetric'), summary.active_sessions], [t('ui.unreadAlerts'), summary.unread_alerts]].map(([label, value]) => <div className="metric-card" key={String(label)}><span className="metric-label"><MetricIcon label={String(label)} user />{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}</div><section className="data-card"><div className="data-card-heading">{t('pages.accountDetails')}</div><div className="profile-row"><span>{t('ui.accountUsername')}</span><b>{String(profile?.username ?? '')}</b></div><div className="profile-row"><span>{t('ui.email')}</span><b>{String(profile?.email ?? '')}</b></div><div className="profile-row"><span>{t('ui.accountStatus')}</span><b>{t(`pages.status_${String(profile?.status ?? '').toLowerCase()}`)}</b></div><div className="profile-row"><span>{t('ui.lastLogin')}</span><b>{String(summary.last_successful_login ?? t('ui.noLogin'))}</b></div></section></>}
         {path === '/profile' && profile && <ProfileEditor profile={profile} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={onPasswordSetupComplete} />}
-        {path === '/passkeys' && <DataTable rows={data} columns={['nickname', 'device', 'attachment', 'device_type', 'status', 'created_at', 'last_used_at']} renderActions={(row) => <><button className="table-action" onClick={() => { const nickname = window.prompt('New passkey name', String(row.nickname ?? 'Passkey')); if (nickname) void doAction(() => api.patch(`/auth/passkeys/${String(row.id)}`, { nickname }), 'Passkey name updated.') }}>Rename</button><button className="table-action danger-text" disabled={row.status !== 'active'} onClick={() => void doAction(() => api.delete(`/auth/passkeys/${String(row.id)}`), 'Passkey revoked.')}>Revoke</button></>} />}
+        {path === '/passkeys' && <DataTable rows={data} columns={['nickname', 'device', 'attachment', 'device_type', 'status', 'created_at', 'last_used_at']} renderActions={(row) => <><button className="table-action" onClick={() => { const nickname = window.prompt(t('pages.passkeyNamePrompt'), String(row.nickname ?? 'Passkey')); if (nickname) void doAction(() => api.patch(`/auth/passkeys/${String(row.id)}`, { nickname }), t('pages.passkeyNameUpdated')) }}>{t('pages.rename')}</button><button className="table-action danger-text" disabled={row.status !== 'active'} onClick={() => void doAction(() => api.delete(`/auth/passkeys/${String(row.id)}`), t('pages.passkeyRevoked'))}>{t('pages.revoke')}</button></>} />}
         {path === '/security-center' && securityOverview && <>
           <div className="metric-grid security-metrics">
             <div className="metric-card"><span>{t('pages.recognizedDevices')}</span><strong>{securityOverview.devices.length}</strong></div>
@@ -868,8 +946,8 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
           })}</div>}
           {lockdownTarget && <LockdownModal device={lockdownTarget} onClose={() => setLockdownTarget(null)} onComplete={(reauth) => { setLockdownTarget(null); if (reauth) { sessionStorage.removeItem('session_token'); sessionStorage.removeItem('session_id'); window.location.href = '/login' } else setReload(value => value + 1) }} />}
         </>}
-        {path === '/sessions' && <DataTable rows={data} columns={['ip_address', 'user_agent', 'risk_level', 'step_up_completed', 'created_at', 'last_active_at', 'expires_at', 'active', 'current']} renderActions={(row) => <button className="table-action danger-text" disabled={!row.active} onClick={() => void doAction(() => api.delete(`/sessions/${String(row.id)}`), 'Session revoked.')}>Revoke</button>} />}
-        {(path === '/security' || path === '/alerts') && <><section className="data-card"><div className="data-card-heading">Login history</div><DataTable rows={history} columns={['created_at', 'ip_address', 'city', 'method', 'status', 'score', 'risk_level', 'decision', 'is_simulated']} userLoginHistory /></section><section className="data-card"><div className="data-card-heading">Security alerts</div><DataTable rows={data} columns={['type', 'severity', 'message', 'created_at', 'is_read']} renderActions={(row) => row.is_read ? null : <button className="table-action" onClick={() => void doAction(() => api.patch(`/security/alerts/${String(row.id)}/read`), 'Alert marked as read.')}>Mark read</button>} /></section></>}
+        {path === '/sessions' && <DataTable rows={data} columns={['ip_address', 'user_agent', 'risk_level', 'step_up_completed', 'created_at', 'last_active_at', 'expires_at', 'active', 'current']} renderActions={(row) => <button className="table-action danger-text" disabled={!row.active} onClick={() => void doAction(() => api.delete(`/sessions/${String(row.id)}`), t('ui.sessionRevoked'))}>{t('pages.revoke')}</button>} />}
+        {(path === '/security' || path === '/alerts') && <><section className="data-card"><div className="data-card-heading">{t('ui.loginHistory')}</div><DataTable rows={history} columns={['created_at', 'ip_address', 'city', 'method', 'status', 'score', 'risk_level', 'decision', 'is_simulated']} userLoginHistory /></section><section className="data-card"><div className="data-card-heading">{t('ui.securityAlerts')}</div><DataTable rows={data} columns={['type', 'severity', 'message', 'created_at', 'is_read']} renderActions={(row) => row.is_read ? null : <button className="table-action" onClick={() => void doAction(() => api.patch(`/security/alerts/${String(row.id)}/read`), t('ui.alertRead'))}>{t('ui.markRead')}</button>} /></section></>}
       </main></div>
     <footer className="footer"><span>{t('pages.footerPrivacy')}</span><span>{t('pages.footerSession')}</span></footer>
   </div>
@@ -1021,7 +1099,7 @@ function ProfileEditor({ profile, requiresPasswordSetup, onPasswordSetupComplete
 }
 
 function DataTable({ rows, columns, renderActions, compact = false, variant = 'default', userLoginHistory = false }: { rows: Record<string, unknown>[]; columns: string[]; renderActions?: (row: Record<string, unknown>) => React.ReactNode; compact?: boolean; variant?: 'default' | 'users'; userLoginHistory?: boolean }) {
-  const { t } = useTranslation()
+  const { t, i18n: language } = useTranslation()
   if (!rows.length) return <div className="empty-state">{t('pages.noData')}</div>
   const displayValue = (value: unknown) => {
     if (typeof value === 'boolean') return t(`pages.status_${value}`)
@@ -1043,14 +1121,14 @@ function DataTable({ rows, columns, renderActions, compact = false, variant = 'd
   const formatCell = (column: string, value: unknown) => {
     if (value == null || value === '') return '—'
     if (typeof value === 'object') return <details className="table-object-details"><summary>{t('pages.viewDetails')}</summary><pre>{JSON.stringify(value, null, 2)}</pre></details>
-    if (compact && ['created_at','last_seen_at','last_active_at'].includes(column) && typeof value === 'string') { const date = new Date(value); if (!Number.isNaN(date.getTime())) return <time dateTime={date.toISOString()}>{new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(date)}</time> }
+    if (compact && ['created_at','last_seen_at','last_active_at'].includes(column) && typeof value === 'string') { const date = new Date(value); if (!Number.isNaN(date.getTime())) return <time dateTime={date.toISOString()}>{new Intl.DateTimeFormat(language.resolvedLanguage?.startsWith('vi') ? 'vi-VN' : 'en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(date)}</time> }
     const rendered = column === 'score' && typeof value === 'number' ? `${Math.round(value)} / 100` : displayValue(value)
     const normalizedUserLoginStatus = userLoginHistory && column === 'status' ? String(value).toLowerCase().replaceAll('-', '_').replaceAll(' ', '_') : ''
     const userLoginStatusBadge = normalizedUserLoginStatus === 'success' || normalizedUserLoginStatus === 'failed'
     const badge = compact || (variant === 'users' && column === 'status') || userLoginStatusBadge ? statusClass(column, value) : ''
     return badge ? <span className={badge}>{rendered}</span> : rendered
   }
-  return <div className={`table-scroll${compact ? ' table-scroll-compact' : ''}${variant === 'users' ? ' users-table' : ''}`}>{compact && <div className="table-compact-meta"><span>Recent records</span><span>{rows.length} shown</span></div>}<table><thead><tr>{columns.map((column) => <th key={column}>{i18n.exists(`pages.column_${column}`) ? t(`pages.column_${column}`) : column.replaceAll('_', ' ')}</th>)}{renderActions && <th>{t('pages.tableActions')}</th>}</tr></thead><tbody>{rows.map((row, index) => <tr key={String(row.id ?? index)}>{columns.map((column) => <td key={column} className={`${compact && ['created_at','last_seen_at','last_active_at'].includes(column) ? 'table-date-cell ' : ''}${variant === 'users' && column === 'username' ? 'users-table-username' : ''}${variant === 'users' && column === 'email' ? 'users-table-email' : ''}`}>{formatCell(column,row[column])}</td>)}{renderActions && <td className="actions-cell">{renderActions(row)}</td>}</tr>)}</tbody></table></div>
+  return <div className={`table-scroll${compact ? ' table-scroll-compact' : ''}${variant === 'users' ? ' users-table' : ''}`}>{compact && <div className="table-compact-meta"><span>{t('ui.recentRecords')}</span><span>{rows.length} {t('pages.shownRecords')}</span></div>}<table><thead><tr>{columns.map((column) => <th key={column}>{i18n.exists(`pages.column_${column}`) ? t(`pages.column_${column}`) : column.replaceAll('_', ' ')}</th>)}{renderActions && <th>{t('pages.tableActions')}</th>}</tr></thead><tbody>{rows.map((row, index) => <tr key={String(row.id ?? index)}>{columns.map((column) => <td key={column} className={`${compact && ['created_at','last_seen_at','last_active_at'].includes(column) ? 'table-date-cell ' : ''}${variant === 'users' && column === 'username' ? 'users-table-username' : ''}${variant === 'users' && column === 'email' ? 'users-table-email' : ''}`}>{formatCell(column,row[column])}</td>)}{renderActions && <td className="actions-cell">{renderActions(row)}</td>}</tr>)}</tbody></table></div>
 }
 
 function AdminConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPasswordSetupComplete }: { path: string; onNavigate: (path: string) => void; onSignOut: () => Promise<void>; requiresPasswordSetup: boolean; onPasswordSetupComplete: () => void }) {
@@ -1090,29 +1168,29 @@ function AdminConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPa
       setMessage(t('pages.loadingAdmin'))
       try {
         const profile = await api.get('/auth/me')
-        if (profile.data.role !== 'admin') throw new Error('Administrator access is required')
+        if (profile.data.role !== 'admin') throw new Error(t('ui.adminAccessRequired'))
         if (alive) setProfile(profile.data)
         if (path === '/admin/profile') {
           const response = await api.get('/profile')
           if (alive) { setProfile(response.data); setMessage(t('pages.profileCopy')) }
         } else if (path === '/admin/passkeys') {
           const response = await api.get('/auth/passkeys')
-          if (alive) { setRows(response.data); setMessage(`${response.data.length} passkey(s) on this administrator account.`) }
+          if (alive) { setRows(response.data); setMessage(t('ui.passkeyOnAdmin', { count: response.data.length })) }
         } else if (path === '/admin/dashboard') {
           const response = await api.get('/admin/dashboard')
-          if (alive) { setDashboard(response.data); setMessage('Live figures from the PostgreSQL database.') }
+          if (alive) { setDashboard(response.data); setMessage(t('ui.liveDatabase')) }
         } else if (path === '/admin/notifications') {
           if (alive) setMessage(t('notifications.subtitle'))
         } else if (path === '/admin/users') {
           const response = await api.get('/admin/users', { params: { search: search || undefined } })
-          if (alive) { setRows(response.data); setMessage(`${response.data.length} user(s) shown.`) }
+          if (alive) { setRows(response.data); setMessage(t('ui.usersShown', { count: response.data.length })) }
         } else if (path === '/admin/security-policies') {
           const [policyResponse, historyResponse] = await Promise.all([api.get('/admin/risk-engine-v2/config'), api.get('/admin/risk-engine-v2/history')])
           if (alive) { setRows([{ ...policyResponse.data.policy, risk_engine_v2_config: policyResponse.data.config, risk_engine_v2_rule_catalog: policyResponse.data.rule_catalog }]); setPolicyHistory(historyResponse.data.items); setMessage(t('pages.policyLive')) }
         } else {
           const endpoint = path === '/admin/risk-policies' ? '/admin/risk-policies' : path === '/admin/audit-logs' ? '/admin/audit-logs' : path === '/admin/feedback' ? '/admin/risk-assessments' : '/admin/ai-models'
           const response = await api.get(endpoint)
-          if (alive) { setRows(response.data); setMessage(`${response.data.length} record(s) shown.`) }
+          if (alive) { setRows(response.data); setMessage(t('ui.recordsShown', { count: response.data.length })) }
         }
       } catch (error) { if (alive) setMessage(errorMessage(error)) }
     }
@@ -1149,7 +1227,7 @@ function AdminConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPa
 
     const question = riskChatInput.trim()
     const history = riskChatMessages.slice(-12)
-    const contextQuestion = `Answer using only my own authenticated account context. Do not infer data about other accounts or the selected ${selectedRiskLevel} risk group. User question: ${question}`
+    const contextQuestion = `${i18n.language === 'vi' ? 'Hãy trả lời hoàn toàn bằng tiếng Việt. Chỉ sử dụng ngữ cảnh tài khoản đã xác thực của tôi. Không suy đoán dữ liệu của tài khoản khác hoặc nhóm rủi ro được chọn. Câu hỏi: ' : `Answer using only my own authenticated account context. Do not infer data about other accounts or the selected ${selectedRiskLevel} risk group. User question: `}${question}`
     setRiskChatMessages((messages) => [...messages, { role: 'user', text: question }])
     setRiskChatInput('')
     setRiskDetailsLoading(true)
@@ -1157,29 +1235,29 @@ function AdminConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPa
       const response = await api.post<{ answer: string }>('/risk/chat', { question: contextQuestion, history: history.map((message) => ({ role: message.role, content: message.text })) })
       setRiskChatMessages((messages) => [...messages, { role: 'assistant', text: response.data.answer }])
     } catch (error) {
-      setRiskChatMessages((messages) => [...messages, { role: 'assistant', text: `Copilot unavailable: ${errorMessage(error)}` }])
+      setRiskChatMessages((messages) => [...messages, { role: 'assistant', text: `${i18n.language === 'vi' ? 'Trợ lý hiện không khả dụng: ' : 'Copilot unavailable: '}${errorMessage(error)}` }])
     } finally { setRiskDetailsLoading(false) }
   }
 
   async function createModel() {
-    const name = window.prompt('Model name', 'Risk model')
+    const name = window.prompt(t('ui.modelName'), t('ui.newModel'))
     if (!name) return
-    const version = window.prompt('Version', '1.0')
+    const version = window.prompt(t('ui.version'), '1.0')
     if (!version) return
-    void action(() => api.post('/admin/ai-models', { name, version, algorithm: 'external-service', artifact_path: 'metadata-only', feature_schema: {}, status: 'training' }), 'Model metadata saved.')
+    void action(() => api.post('/admin/ai-models', { name, version, algorithm: 'external-service', artifact_path: 'metadata-only', feature_schema: {}, status: 'training' }), t('ui.modelMetadataOnly'))
   }
 
   async function addAdminPasskey() {
     const environmentError = !window.isSecureContext
-      ? 'Passkeys require HTTPS on a trusted domain. localhost is secure only on this device.'
-      : !('PublicKeyCredential' in window) ? 'This browser does not expose WebAuthn. Try an updated browser that supports passkeys.' : null
+      ? t('ui.passkeysRequireHttps')
+      : !('PublicKeyCredential' in window) ? t('ui.browserNoWebauthn') : null
     if (environmentError) { setMessage(environmentError); return }
     setBusy(true)
     try {
       const options = await api.post('/auth/passkey/add/options')
       const credential = await startRegistration({ optionsJSON: options.data })
       await api.post('/auth/passkey/add/verify', { user_id: profile?.id, credential })
-      setMessage('Administrator passkey registered successfully.')
+      setMessage(t('ui.newAdminPasskeySuccess'))
       setReload((value) => value + 1)
     } catch (error) { setMessage(errorMessage(error)) } finally { setBusy(false) }
   }
@@ -1203,17 +1281,17 @@ function AdminConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPa
       <main className="console-content"><div className="console-heading"><div><div className="section-kicker">{t('pages.adminRole')}</div><h1>{names[path] ?? t('nav.admin')}</h1><p>{t('pages.adminCopy')}</p></div>{path === '/admin/ai-models' && <button className="primary-button compact" onClick={() => void createModel()} disabled={busy}>{t('pages.addModel')}</button>}</div>
         {path === '/admin/notifications' && <NotificationCenterPage admin />}
         {path === '/admin/profile' && profile && <ProfileEditor profile={profile} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={onPasswordSetupComplete} />}
-        {path === '/admin/passkeys' && <section className="data-card admin-passkey-card"><div className="data-card-heading">{t('nav.passkeys')}</div><p className="admin-account-copy">{t('pages.profileCopy')}</p><button className="primary-button compact" onClick={() => void addAdminPasskey()} disabled={busy}>{t('pages.addPasskey')}</button><DataTable rows={rows} columns={['nickname', 'device', 'attachment', 'device_type', 'status', 'created_at', 'last_used_at']} renderActions={(row) => <><button className="table-action" onClick={() => { const nickname = window.prompt('New passkey name', String(row.nickname ?? 'Passkey')); if (nickname) void adminAction(() => api.patch(`/auth/passkeys/${String(row.id)}`, { nickname }), 'Passkey name updated.') }}>Rename</button><button className="table-action danger-text" disabled={row.status !== 'active'} onClick={() => void adminAction(() => api.delete(`/auth/passkeys/${String(row.id)}`), 'Passkey revoked.')}>Revoke</button></>} /></section>}
-        {path === '/admin/users' && <input className="admin-search" aria-label="Search users" placeholder="Search username, email or display name" value={search} onChange={(event) => setSearch(event.target.value)} />}
+        {path === '/admin/passkeys' && <section className="data-card admin-passkey-card"><div className="data-card-heading">{t('nav.passkeys')}</div><p className="admin-account-copy">{t('pages.profileCopy')}</p><button className="primary-button compact" onClick={() => void addAdminPasskey()} disabled={busy}>{t('pages.addPasskey')}</button><DataTable rows={rows} columns={['nickname', 'device', 'attachment', 'device_type', 'status', 'created_at', 'last_used_at']} renderActions={(row) => <><button className="table-action" onClick={() => { const nickname = window.prompt(t('pages.passkeyNamePrompt'), String(row.nickname ?? 'Passkey')); if (nickname) void adminAction(() => api.patch(`/auth/passkeys/${String(row.id)}`, { nickname }), t('pages.passkeyNameUpdated')) }}>{t('pages.rename')}</button><button className="table-action danger-text" disabled={row.status !== 'active'} onClick={() => void adminAction(() => api.delete(`/auth/passkeys/${String(row.id)}`), t('pages.passkeyRevoked'))}>{t('pages.revoke')}</button></>} /></section>}
+        {path === '/admin/users' && <input className="admin-search" aria-label={t('ui.searchUsersLabel')} placeholder={t('pages.searchUsers')} value={search} onChange={(event) => setSearch(event.target.value)} />}
         <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
         
-        {path === '/admin/dashboard' && dashboard && <><div className="metric-grid">{[['Total users', userCounts?.total], ['Active users', userCounts?.active], ['Locked users', userCounts?.locked], ['Passkeys', dashboard.passkeys], ['Active sessions', dashboard.active_sessions], ['Blocked logins', dashboard.blocked_logins], ['Step-up events', dashboard.step_up_events]].map(([label, value]) => <div className="metric-card" key={String(label)}><span className="metric-label"><MetricIcon label={String(label)} admin />{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}{(['LOW', 'GUARDED', 'HIGH', 'CRITICAL'] as const).map((level) => <button type="button" className={`metric-card risk-metric-card ${level.toLowerCase()} ${selectedRiskLevel === level ? 'selected' : ''}`} key={level} onClick={() => void showRiskAssessments(level)} aria-expanded={selectedRiskLevel === level} aria-controls="admin-risk-details"><span className="metric-label"><MetricIcon label={`${level} risk`} admin />{level} assessments <small>· click for details</small></span><strong>{String(riskCounts?.[level] ?? 0)}</strong></button>)}</div>{selectedRiskLevel && <section className="data-card admin-risk-details" id="admin-risk-details"><div className="data-card-heading">{selectedRiskLevel.toUpperCase()} risk assessments</div><div className="assessment-stats"><div><span>Total assessments</span><strong>{String(riskCounts?.[selectedRiskLevel] ?? 0)}</strong></div><div><span>Average score · latest loaded results</span><strong>{(() => { const matching = riskAssessments.filter((assessment) => String(assessment.risk_level).toUpperCase() === selectedRiskLevel); return matching.length ? `${Math.round(matching.reduce((total, assessment) => total + Number(assessment.score ?? 0), 0) / matching.length)}%` : '—' })()}</strong></div><div><span>Loaded matching records</span><strong>{riskAssessments.filter((assessment) => String(assessment.risk_level).toUpperCase() === selectedRiskLevel).length}</strong></div><div><span>Displayed record limit</span><strong>100 latest</strong></div></div>{riskDetailsLoading ? <div className="empty-state">Loading risk assessments…</div> : riskDetailsError ? <div className="status-line" role="alert">{riskDetailsError}</div> : <DataTable rows={riskAssessments.filter((assessment) => String(assessment.risk_level).toUpperCase() === selectedRiskLevel)} columns={['username', 'score', 'risk_level', 'decision', 'risk_engine_v2', 'is_simulated', 'created_at']} />}<section className="risk-chat" aria-label="Risk assessment chat"><div className="risk-chat-heading"><div><strong>Risk assistant</strong><span>Backend grounded security copilot</span></div><span className="simulation-tag">GEMINI AI</span></div><div className="risk-chat-log" role="log" aria-live="polite">{riskChatMessages.length === 0 && <p className="risk-chat-welcome">Hỏi về số liệu của nhóm rủi ro {selectedRiskLevel.toUpperCase()} đang được hiển thị.</p>}{riskChatMessages.map((chatMessage, index) => <p key={`${index}-${chatMessage.role}`} className={`risk-chat-message ${chatMessage.role}`}><strong>{chatMessage.role === 'user' ? 'You' : 'Assistant'}</strong>{chatMessage.text}</p>)}</div><form className="risk-chat-form" onSubmit={sendRiskChatMessage}><input aria-label="Ask about risk statistics" value={riskChatInput} onChange={(event) => setRiskChatInput(event.target.value)} placeholder="Hỏi về số liệu rủi ro…" maxLength={500} /><button type="submit" disabled={!riskChatInput.trim() || riskDetailsLoading}>Send</button></form></section></section>}<section className="data-card"><div className="data-card-heading">Recent login activity</div><DataTable rows={recent ?? []} columns={['username', 'ip_address', 'status', 'risk_level', 'decision', 'created_at']} compact /></section><section className="data-card"><div className="data-card-heading">Recent security alerts</div><DataTable rows={alerts ?? []} columns={['user_id', 'type', 'severity', 'message', 'created_at']} compact /></section></>}
+        {path === '/admin/dashboard' && dashboard && <><div className="metric-grid">{[[t('pages.totalUsers'), userCounts?.total], [t('pages.activeUsers'), userCounts?.active], [t('pages.lockedUsers'), userCounts?.locked], [t('nav.passkeys'), dashboard.passkeys], [t('ui.activeSessions'), dashboard.active_sessions], [t('pages.blockedLogins'), dashboard.blocked_logins], [t('pages.stepUpEvents'), dashboard.step_up_events]].map(([label, value]) => <div className="metric-card" key={String(label)}><span className="metric-label"><MetricIcon label={String(label)} admin />{String(label)}</span><strong>{String(value ?? 0)}</strong></div>)}{(['LOW', 'GUARDED', 'HIGH', 'CRITICAL'] as const).map((level) => <button type="button" className={`metric-card risk-metric-card ${level.toLowerCase()} ${selectedRiskLevel === level ? 'selected' : ''}`} key={level} onClick={() => void showRiskAssessments(level)} aria-expanded={selectedRiskLevel === level} aria-controls="admin-risk-details"><span className="metric-label"><MetricIcon label={`${level} risk`} admin />{t(`pages.riskLevel_${level.toLowerCase()}`)} {t('pages.riskAssessmentCount')} <small>· {t('pages.viewDetails')}</small></span><strong>{String(riskCounts?.[level] ?? 0)}</strong></button>)}</div>{selectedRiskLevel && <section className="data-card admin-risk-details" id="admin-risk-details"><div className="data-card-heading">{t(`pages.riskLevel_${selectedRiskLevel.toLowerCase()}`)} · {t('ui.riskAssessment')}</div><div className="assessment-stats"><div><span>{t('ui.totalAssessments')}</span><strong>{String(riskCounts?.[selectedRiskLevel] ?? 0)}</strong></div><div><span>{t('ui.averageLatest')}</span><strong>{(() => { const matching = riskAssessments.filter((assessment) => String(assessment.risk_level).toUpperCase() === selectedRiskLevel); return matching.length ? `${Math.round(matching.reduce((total, assessment) => total + Number(assessment.score ?? 0), 0) / matching.length)}%` : '—' })()}</strong></div><div><span>{t('ui.loadedRecords')}</span><strong>{riskAssessments.filter((assessment) => String(assessment.risk_level).toUpperCase() === selectedRiskLevel).length}</strong></div><div><span>{t('ui.recordLimit')}</span><strong>{t('pages.latest100')}</strong></div></div>{riskDetailsLoading ? <div className="empty-state">{t('ui.loadingRisk')}</div> : riskDetailsError ? <div className="status-line" role="alert">{riskDetailsError}</div> : <DataTable rows={riskAssessments.filter((assessment) => String(assessment.risk_level).toUpperCase() === selectedRiskLevel)} columns={['username', 'score', 'risk_level', 'decision', 'risk_engine_v2', 'is_simulated', 'created_at']} />}<section className="risk-chat" aria-label={t('chat.title')}><div className="risk-chat-heading"><div><strong>{t('ui.riskAssistant')}</strong><span>{t('ui.backendGrounded')}</span></div><span className="simulation-tag">GEMINI AI</span></div><div className="risk-chat-log" role="log" aria-live="polite">{riskChatMessages.length === 0 && <p className="risk-chat-welcome">{t('chat.riskWelcome')}</p>}{riskChatMessages.map((chatMessage, index) => <p key={`${index}-${chatMessage.role}`} className={`risk-chat-message ${chatMessage.role}`}><strong>{chatMessage.role === 'user' ? t('chat.user') : t('chat.assistant')}</strong>{chatMessage.text}</p>)}</div><form className="risk-chat-form" onSubmit={sendRiskChatMessage}><input aria-label={t('chat.input')} value={riskChatInput} onChange={(event) => setRiskChatInput(event.target.value)} placeholder={t('ui.askRiskStats')} maxLength={500} /><button type="submit" disabled={!riskChatInput.trim() || riskDetailsLoading}>{t('ui.send')}</button></form></section></section>}<section className="data-card"><div className="data-card-heading">{t('ui.recentLogins')}</div><DataTable rows={recent ?? []} columns={['username', 'ip_address', 'status', 'risk_level', 'decision', 'created_at']} compact /></section><section className="data-card"><div className="data-card-heading">{t('ui.recentAlerts')}</div><DataTable rows={alerts ?? []} columns={['user_id', 'type', 'severity', 'message', 'created_at']} compact /></section></>}
         
-        {path === '/admin/users' && <DataTable rows={rows} columns={['username', 'email', 'display_name', 'role', 'status', 'email_verified', 'failed_attempts', 'last_login_at', 'created_at']} variant="users" renderActions={(row) => <select className="table-select" aria-label={`Change status for ${String(row.username)}`} value={String(row.status)} onChange={(event) => void action(() => api.patch(`/admin/users/${String(row.id)}/status`, { status: event.target.value }), 'User status updated.')}><option value="active">Active</option><option value="locked">Locked</option><option value="disabled">Disabled</option><option value="pending">Pending</option></select>} />}
+        {path === '/admin/users' && <DataTable rows={rows} columns={['username', 'email', 'display_name', 'role', 'status', 'email_verified', 'failed_attempts', 'last_login_at', 'created_at']} variant="users" renderActions={(row) => <select className="table-select" aria-label={t('ui.changeStatusFor', { user: String(row.username) })} value={String(row.status)} onChange={(event) => void action(() => api.patch(`/admin/users/${String(row.id)}/status`, { status: event.target.value }), t('ui.userStatusUpdated'))}><option value="active">{t('pages.status_active')}</option><option value="locked">{t('pages.status_locked')}</option><option value="disabled">{t('pages.status_disabled')}</option><option value="pending">{t('pages.status_pending')}</option></select>} />}
         {path === '/admin/security-policies' && rows[0] && <><RiskEngineV2PolicyForm policy={rows[0]} busy={busy} onSave={(config) => void action(() => api.patch('/admin/risk-engine-v2/config', { config }), t('pages.riskV2ConfigSaved'))} /><section className="data-card"><div className="data-card-heading">{t('pages.policyHistory')}</div><DataTable rows={policyHistory} columns={['created_at', 'actor_id', 'snapshot']} /></section></>}
         {path === '/admin/risk-policies' && <DataTable rows={rows} columns={['name', 'max_failed_attempts', 'lockout_minutes', 'step_up_methods', 'otp_ttl_seconds', 'session_ttl_minutes', 'is_active']} />}
         {path === '/admin/audit-logs' && <DataTable rows={rows} columns={['id', 'actor_id', 'action', 'entity_type', 'entity_id', 'ip_address', 'details', 'created_at']} />}
-        {path === '/admin/feedback' && <DataTable rows={rows} columns={['username', 'risk_level', 'decision', 'score', 'risk_engine_v2', 'is_simulated', 'created_at']} renderActions={(row) => <><button className="table-action" onClick={() => void action(() => api.post('/admin/risk-feedback', { risk_assessment_id: String(row.id), label: 'legitimate' }), 'Assessment labeled legitimate.')}>Legitimate</button><button className="table-action danger-text" onClick={() => void action(() => api.post('/admin/risk-feedback', { risk_assessment_id: String(row.id), label: 'fraud' }), 'Assessment labeled fraud.')}>Fraud</button></>} />}
+        {path === '/admin/feedback' && <DataTable rows={rows} columns={['username', 'risk_level', 'decision', 'score', 'risk_engine_v2', 'is_simulated', 'created_at']} renderActions={(row) => <><button className="table-action" onClick={() => void action(() => api.post('/admin/risk-feedback', { risk_assessment_id: String(row.id), label: 'legitimate' }), t('ui.assessmentLegitimate'))}>{t('pages.legitimate')}</button><button className="table-action danger-text" onClick={() => void action(() => api.post('/admin/risk-feedback', { risk_assessment_id: String(row.id), label: 'fraud' }), t('ui.assessmentFraud'))}>{t('pages.fraud')}</button></>} />}
         {path === '/admin/ai-models' && <DataTable rows={rows} columns={['name', 'version', 'algorithm', 'artifact_path', 'training_samples', 'status', 'activated_at', 'created_at']} />}
-      </main></div><footer className="footer"><span>ADMIN OPERATIONS ARE AUDITED</span><span>ROLE CHECKED BY FASTAPI</span></footer></div>
+      </main></div><footer className="footer"><span>{t('ui.adminAudited')}</span><span>{t('ui.roleChecked')}</span></footer></div>
 }

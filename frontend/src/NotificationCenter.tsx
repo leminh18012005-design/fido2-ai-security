@@ -32,6 +32,78 @@ function timeAgo(value: string, language: string) {
   return rtf.format(-seconds, 'second')
 }
 
+const viNotificationPhrases: Record<string, string> = {
+  'Successful sign-in': 'Đăng nhập thành công', 'Successful Sign-In': 'Đăng nhập thành công', 'Login Success': 'Đăng nhập thành công',
+  'Brute Force': 'Tấn công dò mật khẩu', 'High Risk Login': 'Đăng nhập rủi ro cao',
+  'New Device': 'Thiết bị mới', 'Impossible Travel': 'Di chuyển bất khả thi',
+  'Passkey Added': 'Đã thêm Passkey', 'Passkey Revoked': 'Đã thu hồi Passkey',
+  'Recovery Used': 'Đã dùng khôi phục tài khoản', 'Account Locked': 'Tài khoản bị khóa',
+  'Repeated authentication failures were detected for this account.': 'Phát hiện nhiều lần xác thực thất bại trên tài khoản này.',
+  'The risk policy required additional verification or blocked authentication.': 'Chính sách rủi ro yêu cầu xác minh bổ sung hoặc đã chặn đăng nhập.',
+  'A new device was observed for this account.': 'Phát hiện thiết bị mới truy cập tài khoản này.',
+  'The account activity matched the impossible-travel detection rule.': 'Hoạt động tài khoản khớp với quy tắc phát hiện di chuyển bất khả thi.',
+  'A passkey was registered on this account.': 'Một Passkey mới đã được đăng ký cho tài khoản này.',
+  'A new passkey was added to your account.': 'Một Passkey mới đã được thêm vào tài khoản của bạn.',
+  'A passkey was revoked on this account.': 'Một Passkey đã bị thu hồi khỏi tài khoản này.',
+  'An account recovery method was used.': 'Phương thức khôi phục tài khoản đã được sử dụng.',
+  'A security lockdown or account protection action was applied.': 'Đã áp dụng biện pháp khóa khẩn cấp hoặc bảo vệ tài khoản.',
+  'A security event was recorded for this account.': 'Đã ghi nhận một sự kiện bảo mật trên tài khoản này.',
+  'A new sign-in to your account succeeded using Passkey. If this was not you, review your account security.': 'Tài khoản của bạn vừa đăng nhập thành công bằng Passkey. Nếu không phải bạn, hãy kiểm tra bảo mật tài khoản.',
+  'A new sign-in to your account succeeded using Password. If this was not you, review your account security.': 'Tài khoản của bạn vừa đăng nhập thành công bằng mật khẩu. Nếu không phải bạn, hãy kiểm tra bảo mật tài khoản.',
+  'info': 'Thông tin', 'warning': 'Cảnh báo', 'critical': 'Nghiêm trọng', 'high': 'Cao', 'medium': 'Trung bình',
+  'resolved': 'đã xử lý', 'open': 'đang mở', 'unknown': 'không xác định',
+}
+
+function localizeNotificationText(value: string, language: string, title = false, type?: string, severity?: string) {
+  if (language !== 'vi') return value
+  const kind = type?.replace(/^ADMIN_/, '').toUpperCase()
+  if (!title && !type?.startsWith('ADMIN_') && kind === 'HIGH_RISK_LOGIN') return severity?.toLowerCase() === 'critical'
+    ? 'Đăng nhập đã bị chặn do điểm rủi ro vượt ngưỡng. Hãy kiểm tra hoạt động tài khoản nếu đây không phải bạn.'
+    : 'Chính sách rủi ro yêu cầu xác minh Passkey bổ sung trước khi đăng nhập.'
+  if (!title && !type?.startsWith('ADMIN_') && kind === 'BRUTE_FORCE') {
+    const count = value.match(/\((\d+) in the recent security window\)/i)?.[1]
+    return `Phát hiện nhiều lần đăng nhập thất bại gần đây${count ? ` (${count} lần)` : ''}. Nếu không phải bạn, hãy kiểm tra và bảo vệ tài khoản.`
+  }
+  if (!title && !type?.startsWith('ADMIN_') && kind === 'ACCOUNT_LOCKED') return 'Quyền truy cập tài khoản đã bị khóa theo yêu cầu bảo vệ bảo mật.'
+  if (!title && !type?.startsWith('ADMIN_') && kind === 'LOGIN_SUCCESS') return 'Tài khoản của bạn vừa đăng nhập thành công. Nếu không phải bạn, hãy kiểm tra hoạt động bảo mật.'
+  if (!title && !type?.startsWith('ADMIN_') && kind === 'NEW_DEVICE') return 'Tài khoản vừa được truy cập từ một thiết bị mới. Nếu không phải bạn, hãy kiểm tra bảo mật tài khoản.'
+  if (!title && !type?.startsWith('ADMIN_') && kind === 'IMPOSSIBLE_TRAVEL') return 'Phát hiện hoạt động đăng nhập có vị trí hoặc thời gian di chuyển bất thường. Hãy kiểm tra tài khoản.'
+  if (!title && !type?.startsWith('ADMIN_') && kind === 'PASSKEY_ADDED') return 'Một Passkey mới đã được thêm vào tài khoản. Nếu không phải bạn, hãy thu hồi Passkey này.'
+  if (!title && !type?.startsWith('ADMIN_') && kind === 'PASSKEY_REVOKED') return 'Một Passkey đã bị thu hồi khỏi tài khoản.'
+  if (!title && !type?.startsWith('ADMIN_') && kind === 'RECOVERY_USED') return 'Phương thức khôi phục tài khoản đã được sử dụng. Nếu không phải bạn, hãy bảo vệ tài khoản ngay.'
+  let result = viNotificationPhrases[value] ?? value
+  if (title && result === value) {
+    const match = value.match(/^(CRITICAL|WARNING|INFO)\s+-\s+(.+)$/i)
+    if (match) {
+      const severity = match[1].toLowerCase() === 'critical' ? 'Nghiêm trọng' : match[1].toLowerCase() === 'warning' ? 'Cảnh báo' : 'Thông tin'
+      result = `${severity} · ${localizeNotificationText(match[2], language, true)}`
+    } else if (value.startsWith('User signed in - ')) result = `Người dùng ${value.slice('User signed in - '.length)} đã đăng nhập`
+    else {
+      result = value.replace(/^ADMIN_/, '').replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+      result = viNotificationPhrases[result] ?? result
+    }
+  }
+  const labels: Record<string, string> = {
+    'Account:': 'Tài khoản:', 'Occurred:': 'Thời điểm:', 'Event:': 'Sự kiện:', 'Severity:': 'Mức độ:',
+    'Details:': 'Chi tiết:', 'Status:': 'Trạng thái:', 'Method:': 'Phương thức:', 'IP address:': 'Địa chỉ IP:',
+    'Device/browser:': 'Thiết bị/trình duyệt:', 'Login attempt:': 'Lần đăng nhập:',
+    'BRUTE_FORCE': 'TẤN CÔNG DÒ MẬT KHẨU', 'HIGH_RISK_LOGIN': 'ĐĂNG NHẬP RỦI RO CAO',
+    'NEW_DEVICE': 'THIẾT BỊ MỚI', 'IMPOSSIBLE_TRAVEL': 'DI CHUYỂN BẤT KHẢ THI',
+    'PASSKEY_ADDED': 'ĐÃ THÊM PASSKEY', 'PASSKEY_REVOKED': 'ĐÃ THU HỒI PASSKEY',
+    'RECOVERY_USED': 'ĐÃ DÙNG KHÔI PHỤC TÀI KHOẢN', 'ACCOUNT_LOCKED': 'TÀI KHOẢN BỊ KHÓA',
+    'Emergency account lockdown completed.': 'Đã khóa khẩn cấp tài khoản.',
+    'Emergency device lockdown completed.': 'Đã khóa khẩn cấp thiết bị.',
+    'Additional Passkey verification required by Risk Engine V2:': 'Risk Engine V2 yêu cầu xác minh Passkey bổ sung:',
+    'Additional verification required by Risk Engine V2:': 'Risk Engine V2 yêu cầu xác minh bổ sung:',
+    'High-risk login blocked by Risk Engine V2:': 'Risk Engine V2 đã chặn đăng nhập rủi ro cao:',
+    'Passkey login blocked by Risk Engine V2:': 'Risk Engine V2 đã chặn đăng nhập bằng Passkey do rủi ro cao:',
+    'Password login blocked by Risk Engine V2:': 'Risk Engine V2 đã chặn đăng nhập bằng mật khẩu do rủi ro cao:',
+    'Passkey': 'Passkey', 'Password': 'Mật khẩu', 'Google': 'Google',
+  }
+  for (const [english, vietnamese] of Object.entries(labels)) result = result.replaceAll(english, vietnamese)
+  return result.replace(/\bCRITICAL\b/g, 'NGHIÊM TRỌNG').replace(/\bWARNING\b/g, 'CẢNH BÁO').replace(/\bINFO\b/g, 'THÔNG TIN').replace(/\bresolved\b/gi, 'đã xử lý').replace(/\bopen\b/gi, 'đang mở')
+}
+
 export function NotificationBell({ admin, onNavigate }: { admin: boolean; onNavigate: (path: string) => void }) {
   const { t, i18n } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -88,7 +160,7 @@ export function NotificationBell({ admin, onNavigate }: { admin: boolean; onNavi
       {count > 0 && <button type="button" className="notification-mark-all" onClick={() => void markAll()}><CheckCheck size={15} />{t('notifications.markAll')}</button>}
       {error && <div className="notification-inline-error" role="alert"><span>{t('notifications.failed')}</span><button type="button" onClick={() => void load(true)}>{t('notifications.retry')}</button></div>}
       <div className="notification-popover-list">
-        {loading && !items.length ? <div className="notification-state"><LoaderCircle className="notification-spin" size={19} />{t('notifications.loading')}</div> : items.length ? items.map(item => <button type="button" key={item.id} className={`notification-item ${item.is_read ? 'read' : 'unread'}`} onClick={() => void markRead(item)}><EventIcon type={item.notification_type} /><span className="notification-item-copy"><span className="notification-item-title">{item.title}<small className={`notification-severity ${item.severity.toLowerCase()}`}>{item.severity}</small></span><span className="notification-item-message">{item.message}</span><span className="notification-time"><Clock3 size={12} />{timeAgo(item.created_at, i18n.language)}</span></span>{!item.is_read && <i className="notification-unread-dot" />}</button>) : <div className="notification-state"><Bell size={20} />{t('notifications.empty')}</div>}
+        {loading && !items.length ? <div className="notification-state"><LoaderCircle className="notification-spin" size={19} />{t('notifications.loading')}</div> : items.length ? items.map(item => <button type="button" key={item.id} className={`notification-item ${item.is_read ? 'read' : 'unread'}`} onClick={() => void markRead(item)}><EventIcon type={item.notification_type} /><span className="notification-item-copy"><span className="notification-item-title">{localizeNotificationText(item.title, i18n.language, true)}<small className={`notification-severity ${item.severity.toLowerCase()}`}>{localizeNotificationText(item.severity, i18n.language)}</small></span><span className="notification-item-message">{localizeNotificationText(item.message, i18n.language, false, item.notification_type, item.severity)}</span><span className="notification-time"><Clock3 size={12} />{timeAgo(item.created_at, i18n.language)}</span></span>{!item.is_read && <i className="notification-unread-dot" />}</button>) : <div className="notification-state"><Bell size={20} />{t('notifications.empty')}</div>}
       </div>
       <button type="button" className="notification-view-all" onClick={() => { setOpen(false); onNavigate(admin ? '/admin/notifications' : '/notifications') }}>{t('notifications.viewAll')}<ChevronDown size={15} className="notification-view-arrow" /></button>
     </section>}
@@ -158,7 +230,7 @@ export function NotificationCenterPage({ admin }: { admin: boolean }) {
     <div className="notification-toolbar"><div className="notification-filter" role="group" aria-label={t('notifications.filters')}><button className={filter === 'all' ? 'active' : ''} onClick={() => changeFilter('all')}>{t('notifications.all')}</button><button className={filter === 'unread' ? 'active' : ''} onClick={() => changeFilter('unread')}>{t('notifications.unread')}</button><button className={filter === 'read' ? 'active' : ''} onClick={() => changeFilter('read')}>{t('notifications.read')}</button></div><span className="notification-unread-summary">{t('notifications.unreadCount', { count: data?.unread_count ?? 0 })}</span>{Boolean(data?.unread_count) && <button className="notification-mark-all page-mark-all" onClick={() => void markAll()}><CheckCheck size={15} />{t('notifications.markAll')}</button>}</div>
     <div className="notification-bulk-toolbar"><label><input type="checkbox" checked={allVisibleSelected} disabled={loading || deleting || !visibleItems.length} onChange={toggleAllVisible} />{t('notifications.selectAll')}</label>{selectedIds.length > 0 && <><span>{t('notifications.selectedCount', { count: selectedIds.length })}</span><button type="button" className="notification-delete-selected" disabled={deleting} onClick={() => setDeleteDialogOpen(true)}>{t('notifications.deleteSelected')}</button></>}</div>
     {error && <div className="notification-page-error" role="alert"><span>{t('notifications.failed')}</span><button type="button" onClick={() => void refresh(page)}><RefreshCw size={15} />{t('notifications.retry')}</button></div>}
-    <div className="notification-page-list">{data?.items.map(item => <article key={item.id} className={`notification-page-item ${item.is_read ? 'read' : 'unread'}`}><label className="notification-select"><input aria-label={t('notifications.selectItem')} type="checkbox" checked={selectedIds.includes(item.id)} disabled={deleting} onChange={() => toggleSelected(item.id)} /></label><EventIcon type={item.notification_type} /><div className="notification-page-copy"><div className="notification-page-title"><strong>{item.title}</strong><small className={`notification-severity ${item.severity.toLowerCase()}`}>{item.severity}</small></div><p>{item.message}</p><span className="notification-time"><Clock3 size={13} />{timeAgo(item.created_at, i18n.language)}</span></div>{!item.is_read && <button className="notification-read-button" type="button" onClick={() => void markRead(item)}><Check size={15} />{t('notifications.markRead')}</button>}</article>)}
+    <div className="notification-page-list">{data?.items.map(item => <article key={item.id} className={`notification-page-item ${item.is_read ? 'read' : 'unread'}`}><label className="notification-select"><input aria-label={t('notifications.selectItem')} type="checkbox" checked={selectedIds.includes(item.id)} disabled={deleting} onChange={() => toggleSelected(item.id)} /></label><EventIcon type={item.notification_type} /><div className="notification-page-copy"><div className="notification-page-title"><strong>{localizeNotificationText(item.title, i18n.language, true)}</strong><small className={`notification-severity ${item.severity.toLowerCase()}`}>{localizeNotificationText(item.severity, i18n.language)}</small></div><p>{localizeNotificationText(item.message, i18n.language, false, item.notification_type, item.severity)}</p><span className="notification-time"><Clock3 size={13} />{timeAgo(item.created_at, i18n.language)}</span></div>{!item.is_read && <button className="notification-read-button" type="button" onClick={() => void markRead(item)}><Check size={15} />{t('notifications.markRead')}</button>}</article>)}
       {loading && <div className="notification-state"><LoaderCircle className="notification-spin" size={20} />{t('notifications.loading')}</div>}
       {!loading && !error && !data?.items.length && <div className="notification-empty"><span><Bell size={25} /></span><strong>{filter === 'unread' ? t('notifications.noUnread') : t('notifications.empty')}</strong><p>{t('notifications.emptyCopy')}</p></div>}
     </div>

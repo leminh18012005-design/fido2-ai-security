@@ -2,23 +2,15 @@
 
 This change adds password authentication, Google OpenID Connect, profile fields, avatar uploads, and HttpOnly session cookies alongside the existing passkey flow. It does not alter or backfill existing users, credentials, or sessions.
 
-## Database migration
+## Database schema
 
-The account APIs require `user_account_extensions` and return `503 ACCOUNT_MIGRATION_REQUIRED` until migration `database/migrations/20261028_01_account_auth_profile.sql` has been applied. Existing passkey APIs remain available before then.
-
-Before applying it, confirm the PostgreSQL database name and host, make a backup, and review the SQL. From PowerShell in the project root, apply it only to the intended development database:
-
-```powershell
-psql -h localhost -U postgres -d fidofinal_db -v ON_ERROR_STOP=1 -f .\database\migrations\20261028_01_account_auth_profile.sql
-```
-
-Do not run this against production without a reviewed backup and deployment plan. The down migration keeps account extension data by renaming the table to an archive; PostgreSQL enum values are intentionally retained.
+The account/profile table `user_account_extensions` is part of the consolidated `database/fidofinal.sql` schema. For a new, empty database, load that complete schema once before starting the application. Existing databases should be backed up and checked against the schema before any manual DDL changes; the application does not alter database structure at startup.
 
 ## Passwords
 
 Registration and password login use `/auth/password/register` and `/auth/password/login`. Registration creates the account but does not create a session or sign the user in; the user must sign in separately. Login accepts a username or email in the `identifier` field (the legacy `email` key remains accepted). Passwords are Argon2id hashes, with a 12–128 character policy. Five consecutive failures for an existing account lock it for 15 minutes. Login sessions use the existing `sessions` table and support both the legacy bearer token and the HttpOnly cookie.
 
-Once the account migration is applied, existing Passkey-only and Google-only accounts receive `requires_password_setup: true` from account/session responses until they set a password in Profile → Security. The frontend redirects them to Profile, shows a red warning, and disables other navigation. The backend also blocks authenticated feature endpoints during this state while permitting `/auth/me`, Profile, password setup, and logout.
+When the account schema is present, existing Passkey-only and Google-only accounts receive `requires_password_setup: true` from account/session responses until they set a password in Profile → Security. The frontend redirects them to Profile, shows a red warning, and disables other navigation. The backend also blocks authenticated feature endpoints during this state while permitting `/auth/me`, Profile, password setup, and logout.
 
 The app has no configured mail delivery service. Password registration does not claim that verification mail was sent, and password reset is not implemented. Users with an existing passkey can set their first password from the authenticated profile page; accounts that already have a password must provide the current password to change it.
 
