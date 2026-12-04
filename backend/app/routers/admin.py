@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.risk_constants import RISK_SCORE_MAX
 from app.models.entities import (
     AIModel,
     AuditLog,
@@ -74,7 +75,7 @@ def dashboard(_: AuthenticatedUser = Depends(require_admin), db: Session = Depen
         "blocked_logins": blocked,
         "step_up_events": step_up,
         "risk_distribution": risk_counts,
-        "recent_logins": [{"id": str(attempt.id), "username": attempt.username_input, "ip_address": str(attempt.ip_address), "status": attempt.status, "created_at": attempt.created_at, "score": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score") if assessment else None, "score_max": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score_max", 100) if assessment else None, "risk_level": (assessment.explanation or {}).get("risk_engine_v2", {}).get("level") if assessment else None, "decision": (assessment.explanation or {}).get("risk_engine_v2", {}).get("decision") if assessment else None} for attempt, assessment in recent],
+        "recent_logins": [{"id": str(attempt.id), "username": attempt.username_input, "ip_address": str(attempt.ip_address), "status": attempt.status, "created_at": attempt.created_at, "score": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score") if assessment else None, "score_max": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score_max", RISK_SCORE_MAX) if assessment else None, "risk_level": (assessment.explanation or {}).get("risk_engine_v2", {}).get("level") if assessment else None, "decision": (assessment.explanation or {}).get("risk_engine_v2", {}).get("decision") if assessment else None} for attempt, assessment in recent],
         "recent_alerts": [_alert_summary(db, alert) for alert in alerts],
     }
 
@@ -149,7 +150,7 @@ def list_risk_assessments(limit: int = Query(default=100, ge=1, le=500), _: Auth
         .order_by(RiskAssessment.created_at.desc())
         .limit(limit)
     ).all()
-    return [{"id": str(assessment.id), "login_attempt_id": str(attempt.id), "user_id": str(attempt.user_id) if attempt.user_id else None, "username": attempt.username_input, "score": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score"), "score_max": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score_max", 100), "risk_engine_v2": (assessment.explanation or {}).get("risk_engine_v2"), "risk_level": (assessment.explanation or {}).get("risk_engine_v2", {}).get("level"), "decision": (assessment.explanation or {}).get("risk_engine_v2", {}).get("effective_decision", (assessment.explanation or {}).get("risk_engine_v2", {}).get("decision")), "recommended_action": (assessment.explanation or {}).get("risk_engine_v2", {}).get("recommended_action"), "is_simulated": attempt.is_simulated, "created_at": assessment.created_at} for assessment, attempt in rows]
+    return [{"id": str(assessment.id), "login_attempt_id": str(attempt.id), "user_id": str(attempt.user_id) if attempt.user_id else None, "username": attempt.username_input, "score": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score"), "score_max": (assessment.explanation or {}).get("risk_engine_v2", {}).get("score_max", RISK_SCORE_MAX), "risk_engine_v2": (assessment.explanation or {}).get("risk_engine_v2"), "risk_level": (assessment.explanation or {}).get("risk_engine_v2", {}).get("level"), "decision": (assessment.explanation or {}).get("risk_engine_v2", {}).get("effective_decision", (assessment.explanation or {}).get("risk_engine_v2", {}).get("decision")), "recommended_action": (assessment.explanation or {}).get("risk_engine_v2", {}).get("recommended_action"), "is_simulated": attempt.is_simulated, "created_at": assessment.created_at} for assessment, attempt in rows]
 
 
 @router.get("/risk-engine-v2/config", summary="Read active Risk Engine V2 configuration")
@@ -240,10 +241,10 @@ def update_risk_engine_v2_config(
     effective = validate_risk_config(payload.config)
     current = policy.config or {}
     try:
-        major, minor, patch = (int(part) for part in str(effective.get("version", current.get("version", "risk-v3.0.0"))).removeprefix("risk-v").split("."))
+        major, minor, patch = (int(part) for part in str(effective.get("version", current.get("version", "risk-v4.0.0"))).removeprefix("risk-v").split("."))
         effective["version"] = f"risk-v{major}.{minor}.{patch + 1}"
     except (ValueError, TypeError):
-        effective["version"] = "risk-v2.0.1"
+        effective["version"] = "risk-v4.0.1"
     policy.config = validate_risk_config(effective)
     policy.updated_by = actor.user.id
     policy.updated_at = datetime.now(timezone.utc)

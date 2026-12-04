@@ -2,6 +2,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from app.risk_constants import RISK_SCORE_MAX
 
 
 class CreateUserRequest(BaseModel):
@@ -82,7 +83,7 @@ class LoginVerifyRequest(BaseModel):
 class LoginVerifyResponse(BaseModel):
     success: bool
     authentication: Literal["verified"]
-    score: int = Field(ge=0, le=95)
+    score: int = Field(ge=0, le=RISK_SCORE_MAX)
     risk_level: Literal["LOW", "MEDIUM", "HIGH"]
     action: Literal["ALLOW", "STEP_UP", "BLOCK"]
     engine: Literal["HYBRID RULE + AI"] = "HYBRID RULE + AI"

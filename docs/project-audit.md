@@ -31,7 +31,7 @@ Backend packages are declared in `backend/requirements.txt`; test-only packages 
 
 ## F. Architecture
 
-React/Vite + `@simplewebauthn/browser` calls FastAPI. FastAPI maps to PostgreSQL using synchronous SQLAlchemy. WebAuthn verification uses `webauthn` 2.8.0. Verified logins use Risk Engine V2: deterministic rules add their actual points directly, up to 95, and Gemini advisory contributes 0 points; the backend alone applies the login decision. Tester simulations remain separate from production login scoring.
+React/Vite + `@simplewebauthn/browser` calls FastAPI. FastAPI maps to PostgreSQL using synchronous SQLAlchemy. WebAuthn verification uses `webauthn` 2.8.0. Verified logins use Risk Engine V4: deterministic rules add their actual points directly, up to 95, and Gemini advisory contributes 0 points; the backend alone applies the login decision. Tester simulations remain separate from production login scoring.
 
 ## G. Verification and remaining work
 

@@ -1,4 +1,4 @@
-"""Pluggable, fail-safe telemetry providers for Risk Engine V3."""
+"""Pluggable, fail-safe telemetry providers for Risk Engine V4."""
 
 from __future__ import annotations
 
@@ -282,6 +282,9 @@ class NetworkEvidence:
     confidence: float | None = None
     source: str | None = None
     reason: str | None = None
+    tor_exit: bool | None = None
+    datacenter: bool | None = None
+    ip_blacklisted: bool | None = None
 
 
 class NetworkIntelProvider(Protocol):
@@ -362,17 +365,28 @@ class HttpNetworkIntelProvider:
                 raise ValueError("Invalid confidence")
             vpn = payload.get("vpn_or_proxy")
             threat = payload.get("threat_confirmed")
+            tor_exit = payload.get("tor_exit")
+            datacenter = payload.get("datacenter")
+            ip_blacklisted = payload.get("ip_blacklisted")
             if vpn is not None and not isinstance(vpn, bool):
                 raise ValueError("Invalid vpn_or_proxy")
             if threat is not None and not isinstance(threat, bool):
                 raise ValueError("Invalid threat_confirmed")
+            for name, value in (("tor_exit", tor_exit), ("datacenter", datacenter), ("ip_blacklisted", ip_blacklisted)):
+                if value is not None and not isinstance(value, bool):
+                    raise ValueError(f"Invalid {name}")
             asn = payload.get("asn")
             if asn is not None and (isinstance(asn, bool) or not isinstance(asn, int) or not 0 < asn <= 4_294_967_295):
                 raise ValueError("Invalid ASN")
             reputation = payload.get("reputation")
             if reputation is not None and reputation not in {"good", "neutral", "bad", "malicious"}:
                 raise ValueError("Invalid reputation")
-            result = NetworkEvidence("AVAILABLE", vpn, asn, reputation, threat, float(confidence) if confidence is not None else None, "configured-network-intel")
+            result = NetworkEvidence(
+                "AVAILABLE", vpn, asn, reputation, threat,
+                tor_exit=tor_exit, datacenter=datacenter, ip_blacklisted=ip_blacklisted,
+                confidence=float(confidence) if confidence is not None else None,
+                source="configured-network-intel",
+            )
             _network_cache_put(cache_key, result)
             return result
         except (URLError, TimeoutError):

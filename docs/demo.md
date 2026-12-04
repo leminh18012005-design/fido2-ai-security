@@ -1,17 +1,25 @@
-# Demo scenarios
+# Risk Engine V4 demo
 
-Verified Passkey and password logins use the server-side Risk Engine V2. The tester simulation at `/tester/simulation` remains for exercising mock scenarios; simulated records never create sessions and are not used as real telemetry.
+Passkey and password login use the same backend Risk Engine V4 after authentication succeeds. The existing WebAuthn Security Gate remains unchanged and can reject invalid signatures, expired/replayed challenges, or unavailable accounts before scoring.
 
-1. For a new, empty database, load `database/fidofinal.sql` once; then configure backend environment variables and start FastAPI and the Vite frontend.
-2. Register a user and a Passkey. The credential record stores the public key; private key material stays with the authenticator.
-3. Sign in with Passkey or password. The backend computes rule points, optionally requests Gemini anomaly points, persists a breakdown, and then applies the risk policy.
-4. Inspect the resulting score, category totals, Rule IDs, AI status, config version, and decision in the login risk panel and login history.
-5. As an administrator, open security policies to edit V2 thresholds, caps, rules, and AI settings. Each save creates policy history and an audit event.
+1. Configure the backend environment and start FastAPI and the Vite frontend.
+2. Register a user and Passkey, or use an existing account.
+3. Sign in. The backend scores deterministic evidence, saves the score and decision, then queues an optional Gemini explanation as a background task.
+4. Review the score, category totals, triggered rule IDs, evidence coverage, and decision. User screens do not expose Gemini reasoning; administrators can view it after the background task finishes.
+5. In the admin policy page, review the fixed V4 weights, category caps, and thresholds. Policy changes are audited. `OBSERVE` remains the default and valid non-hard-block logins continue to be allowed.
 
-## Risk Engine V2: deterministic rules + Gemini anomaly points
+## V4 scoring rules
 
-Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` in `backend/.env` to enable Gemini anomaly analysis. Keep the key server-side; never place it in frontend environment variables or commit it. If the key is missing, Risk Engine V2 still evaluates deterministic rules.
+| Group | Maximum | Rules |
+| --- | ---: | --- |
+| A · Device | 20 | Bot +10; new device +15; unfamiliar browser/OS +8 |
+| B · Network/IP | 25 | Blacklist +25; Tor +20; VPN/datacenter +12; new IP +5 |
+| C · Location | 15 | New location +15; known/unknown/unavailable +0 |
+| D · Behavior | 25 | Multiple accounts per IP +20; at least 3 failures +12; unusual frequency +6; unusual hour +4 |
+| E · Account | 10 | Credential-leak reference signal +10; recent recovery +6 |
 
-The backend sends Gemini only minimized signals: whether the device is known, failed login count in the configured window, UTC login hour, challenge duration when available, whether an IP was previously seen, and IP failure-velocity status. It does not send username, email, raw IP, user-agent, credential ID, token, or Passkey material. Google receives those minimized signals for anomaly analysis. Failed Passkey signatures and unknown credentials are recorded as failed attempts and hard-blocked; repeated failures are rate limited.
+Each group is clamped to its maximum. The total is their direct sum, at most 95: 0–29 ALLOW, 30–64 STEP_UP, and 65–95 BLOCK as the recommendation. In `OBSERVE`, the recommendation is recorded while a valid login is allowed; hard rules still block. The hard rules are a locked account and a blacklisted IP combined with a new location.
 
-Gemini returns anomaly status, severity, confidence, supplied evidence IDs, recommendation, and an explanation; it contributes 0 points and cannot decide login. The backend sums deterministic rule points directly, up to 95 points, then applies policy: 0–19 ALLOW, 20–39 MONITOR and allow with audit, 40–79 STEP_UP, 80–95 BLOCK when independent evidence supports it. A verified hard-block signal always blocks. If Gemini is unavailable or returns invalid/low-confidence output, its points are zero and deterministic evaluation continues. VPN, reputation, location and other unavailable telemetry stay UNKNOWN instead of being guessed.
+Gemini is optional and asynchronous. It receives only normalized signals selected by the backend, contributes zero points, and cannot change the saved score or decision. Its result is available only in administrator views. If the key/provider is unavailable, scoring and login continue without waiting for Gemini.
+
+Signals that need external sources remain unknown until configured. In particular, IP blacklist/Tor/VPN evidence needs a network intelligence provider, and the credential-leak rule has no provider in this repository. GeoIP needs a valid local MMDB file configured through `GEOIP_MMDB_PATH`.

@@ -178,8 +178,9 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
     result = SimpleNamespace(level=mapped_level, action=mapped_action, explanation=explanation, engine="HYBRID RULE + AI")
     result_context = {"risk_engine_v2": evaluation, "signals": evaluation["signals"]}
     active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
+    assessment_id = uuid4()
     db.add(RiskAssessment(
-        id=uuid4(), login_attempt_id=attempt.id, model_id=active_model_id, policy_id=active_policy_id,
+        id=assessment_id, login_attempt_id=attempt.id, model_id=active_model_id, policy_id=active_policy_id,
         v2_score_fraction=overall_score / 100,
         risk_level={"LOW": "low", "GUARDED": "medium", "HIGH": "medium", "CRITICAL": "high"}[evaluation["level"]],
         decision={"ALLOW": "allow", "STEP_UP": "step_up", "BLOCK": "deny"}[result.action],
@@ -198,6 +199,8 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
     if result.action == "ALLOW":
         session, token = _new_session(db, user, attempt, None, result.level, request, False)
         db.commit()
+        from app.services.risk_gemini_background import schedule_gemini_analysis
+        schedule_gemini_analysis(background_tasks, assessment_id, integration.get("gemini_task"))
         set_auth_cookie(response, token, session.expires_at)
         return {
             "success": True, "user_id": str(user.id), "session_id": str(session.id), "access_token": token, "role": user.role, "requires_password_setup": False,
@@ -227,10 +230,12 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
             SecurityAlert(
                 id=uuid4(), user_id=user.id, risk_assessment_id=assessment.id if assessment else None,
                 type="high_risk_login", severity="warning",
-                message=f"Additional Passkey verification required by Risk Engine V2: {result.explanation}",
+                message=f"Additional Passkey verification required by Risk Engine V4: {result.explanation}",
             ), notify_admins=True
         )
         db.commit()
+        from app.services.risk_gemini_background import schedule_gemini_analysis
+        schedule_gemini_analysis(background_tasks, assessment_id, integration.get("gemini_task"))
         return {
             "success": False, "authentication": "verified", "score": int(overall_score),
             "risk_level": "MEDIUM", "action": "STEP_UP", "engine": result.engine, "step_up_required": True,
@@ -246,11 +251,13 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
         SecurityAlert(
             id=uuid4(), user_id=user.id, risk_assessment_id=assessment.id if assessment else None,
             type="high_risk_login", severity="critical",
-            message=f"Password login blocked by Risk Engine V2: {result.explanation}",
+            message=f"Password login blocked by Risk Engine V4: {result.explanation}",
         ), notify_admins=True
     )
     db.add(AuditLog(actor_id=user.id, action="high_risk_password_login_blocked", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={}))
     db.commit()
+    from app.services.risk_gemini_background import schedule_gemini_analysis
+    schedule_gemini_analysis(background_tasks, assessment_id, integration.get("gemini_task"))
     return {
         "success": False, "authentication": "verified", "score": int(overall_score),
         "risk_level": "HIGH", "action": "BLOCK", "engine": result.engine,

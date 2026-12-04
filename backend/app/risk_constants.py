@@ -1,0 +1,47 @@
+"""Fixed Risk Engine V4 weights, group caps, and decision thresholds."""
+
+RISK_SCORE_MAX = 95
+RISK_POLICY_VERSION = "risk-v4.0.0"
+
+RISK_CATEGORY_CAPS = {
+    "AUTHENTICATION": 0,
+    "DEVICE": 20,
+    "NETWORK": 25,
+    "LOCATION": 15,
+    "BEHAVIOR": 25,
+    "ACCOUNT": 10,
+    # Retained for compatibility and display; not part of the five scored groups.
+    "SESSION": 0,
+    "AI_ANOMALY": 0,
+}
+
+RISK_THRESHOLDS = {
+    "allow_max": 29,
+    "step_up_max": 64,
+    "block_min": 65,
+}
+
+RISK_RULE_POINTS = {
+    "DEVICE_BOT": 10,
+    "DEVICE_NEW": 15,
+    "DEVICE_UNFAMILIAR_BROWSER_OS": 8,
+    "NETWORK_BLACKLIST": 25,
+    "NETWORK_TOR": 20,
+    "NETWORK_VPN_DATACENTER": 12,
+    "NETWORK_NEW_IP": 5,
+    "LOCATION_NEW": 15,
+    "BEHAVIOR_MULTI_ACCOUNT_IP": 20,
+    "BEHAVIOR_FAILED_ATTEMPTS": 12,
+    "BEHAVIOR_UNUSUAL_FREQUENCY": 6,
+    "BEHAVIOR_UNUSUAL_HOUR": 4,
+    "ACCOUNT_CREDENTIAL_LEAKED": 10,
+    "ACCOUNT_RECENTLY_RECOVERED": 6,
+}
+
+RISK_SCORE_CATEGORIES = ("DEVICE", "NETWORK", "LOCATION", "BEHAVIOR", "ACCOUNT")
+RISK_FIXED_RULE_IDS = {
+    "DEVICE_007", "DEVICE_002", "DEVICE_004",
+    "NETWORK_007", "NETWORK_005", "NETWORK_003", "NETWORK_002",
+    "LOCATION_NEW", "BEHAVIOR_007", "BEHAVIOR_003", "BEHAVIOR_002", "BEHAVIOR_006",
+    "ACCOUNT_001", "ACCOUNT_002",
+}

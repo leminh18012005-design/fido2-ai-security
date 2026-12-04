@@ -1,7 +1,7 @@
 """Deterministic, auditable hybrid login risk scoring.
 
 Only observed signals are evaluated. ``None`` always means unknown and does not
-trigger a rule. Gemini is deliberately an optional, capped anomaly contribution.
+trigger a rule. Gemini is advisory-only and contributes no score points.
 """
 
 from __future__ import annotations
@@ -11,18 +11,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
-from typing import Any, Callable
+from typing import Any
+
+from app.risk_constants import RISK_CATEGORY_CAPS, RISK_FIXED_RULE_IDS, RISK_POLICY_VERSION, RISK_RULE_POINTS, RISK_SCORE_CATEGORIES, RISK_SCORE_MAX, RISK_THRESHOLDS
 
 
-CATEGORY_CAPS = {
-    "AUTHENTICATION": 0,
-    "DEVICE": 20,
-    "NETWORK": 25,
-    "LOCATION": 15,
-    "BEHAVIOR": 20,
-    "SESSION": 15,
-    "AI_ANOMALY": 5,
-}
+CATEGORY_CAPS = RISK_CATEGORY_CAPS
 
 RULE_CATALOG: dict[str, dict[str, Any]] = {
     "AUTH_001": {"category": "AUTHENTICATION", "description": "FIDO/Passkey verification succeeded", "points": 0},
@@ -32,20 +26,21 @@ RULE_CATALOG: dict[str, dict[str, Any]] = {
     "AUTH_005": {"category": "AUTHENTICATION", "description": "Credential does not exist", "points": 0, "hard_block": True},
     "AUTH_006": {"category": "AUTHENTICATION", "description": "Credential revoked", "points": 0, "hard_block": True},
     "AUTH_007": {"category": "AUTHENTICATION", "description": "Account disabled or locked", "points": 0, "hard_block": True},
+    "HR_IP_BLACKLIST_NEW_LOCATION": {"category": "AUTHENTICATION", "description": "Blacklisted IP combined with new location", "points": 0, "hard_block": True},
     "DEVICE_001": {"category": "DEVICE", "description": "Recognized device", "points": 0},
-    "DEVICE_002": {"category": "DEVICE", "description": "New or unrecognized browser fingerprint", "points": 10},
-    "DEVICE_003": {"category": "DEVICE", "description": "Small device fingerprint change", "points": 5},
-    "DEVICE_004": {"category": "DEVICE", "description": "Significant device fingerprint change", "points": 15},
-    "DEVICE_005": {"category": "DEVICE", "description": "Device abuse history confirmed", "points": 20},
-    "DEVICE_006": {"category": "DEVICE", "description": "Device is on an authenticated blacklist", "points": 0, "hard_block": True},
+    "DEVICE_002": {"category": "DEVICE", "description": "New or unrecognized browser fingerprint", "points": RISK_RULE_POINTS["DEVICE_NEW"]},
+    "DEVICE_003": {"category": "DEVICE", "description": "Small device fingerprint change", "points": 0},
+    "DEVICE_004": {"category": "DEVICE", "description": "Significant device fingerprint change / unfamiliar browser or OS", "points": RISK_RULE_POINTS["DEVICE_UNFAMILIAR_BROWSER_OS"]},
+    "DEVICE_005": {"category": "DEVICE", "description": "Device abuse history confirmed", "points": 0},
+    "DEVICE_006": {"category": "DEVICE", "description": "Deprecated device blacklist rule; not used in V4", "points": 0, "deprecated": True},
     "NETWORK_001": {"category": "NETWORK", "description": "Previously observed IP", "points": 0},
-    "NETWORK_002": {"category": "NETWORK", "description": "New IP compared with recorded account history", "points": 5},
-    "NETWORK_003": {"category": "NETWORK", "description": "VPN/proxy signal from an integrated provider", "points": 5},
-    "NETWORK_004": {"category": "NETWORK", "description": "Bad IP reputation from an integrated provider", "points": 15},
-    "NETWORK_005": {"category": "NETWORK", "description": "Threat intelligence confirms dangerous IP", "points": 20},
-    "NETWORK_006": {"category": "NETWORK", "description": "High failed-login velocity for IP/subnet", "points": 10},
+    "NETWORK_002": {"category": "NETWORK", "description": "New IP compared with recorded account history", "points": RISK_RULE_POINTS["NETWORK_NEW_IP"]},
+    "NETWORK_003": {"category": "NETWORK", "description": "VPN/proxy or datacenter signal from an integrated provider", "points": RISK_RULE_POINTS["NETWORK_VPN_DATACENTER"]},
+    "NETWORK_004": {"category": "NETWORK", "description": "Bad IP reputation from an integrated provider", "points": 0},
+    "NETWORK_005": {"category": "NETWORK", "description": "Threat intelligence confirms dangerous IP or Tor", "points": RISK_RULE_POINTS["NETWORK_TOR"]},
+    "NETWORK_006": {"category": "NETWORK", "description": "High failed-login velocity for IP/subnet", "points": 0},
     "LOCATION_KNOWN": {"category": "LOCATION", "description": "Previously trusted binary location match", "points": 0},
-    "LOCATION_NEW": {"category": "LOCATION", "description": "New binary location compared with trusted history", "points": 15},
+    "LOCATION_NEW": {"category": "LOCATION", "description": "New binary location compared with trusted history", "points": RISK_RULE_POINTS["LOCATION_NEW"]},
     "LOCATION_FIRST_LOGIN": {"category": "LOCATION", "description": "First resolvable login; baseline pending successful Passkey authentication", "points": 0},
     "LOCATION_UNKNOWN": {"category": "LOCATION", "description": "Location evidence could not be resolved", "points": 0},
     "LOCATION_UNAVAILABLE": {"category": "LOCATION", "description": "GeoIP provider or database unavailable", "points": 0},
@@ -56,20 +51,27 @@ RULE_CATALOG: dict[str, dict[str, Any]] = {
     "LOCATION_003": {"category": "LOCATION", "description": "Deprecated country rule; not scored", "points": 0, "deprecated": True},
     "LOCATION_004": {"category": "LOCATION", "description": "Deprecated impossible-travel rule; not scored", "points": 0, "deprecated": True},
     "BEHAVIOR_001": {"category": "BEHAVIOR", "description": "Login behavior within observed norm", "points": 0},
-    "BEHAVIOR_002": {"category": "BEHAVIOR", "description": "Unusual login frequency", "points": 5},
-    "BEHAVIOR_003": {"category": "BEHAVIOR", "description": "3–5 failed attempts in the configured window", "points": 5},
-    "BEHAVIOR_004": {"category": "BEHAVIOR", "description": "6–10 failed attempts in the configured window", "points": 12},
-    "BEHAVIOR_005": {"category": "BEHAVIOR", "description": "More than 10 failed attempts in the configured window", "points": 20},
-    "BEHAVIOR_006": {"category": "BEHAVIOR", "description": "Login hour is outside the established personal pattern", "points": 5},
+    "BEHAVIOR_002": {"category": "BEHAVIOR", "description": "Unusual login frequency", "points": RISK_RULE_POINTS["BEHAVIOR_UNUSUAL_FREQUENCY"]},
+    "BEHAVIOR_003": {"category": "BEHAVIOR", "description": "At least 3 failed attempts in the configured window", "points": RISK_RULE_POINTS["BEHAVIOR_FAILED_ATTEMPTS"]},
+    "BEHAVIOR_004": {"category": "BEHAVIOR", "description": "At least 3 failed attempts in the configured window", "points": RISK_RULE_POINTS["BEHAVIOR_FAILED_ATTEMPTS"]},
+    "BEHAVIOR_005": {"category": "BEHAVIOR", "description": "At least 3 failed attempts in the configured window", "points": RISK_RULE_POINTS["BEHAVIOR_FAILED_ATTEMPTS"]},
+    "BEHAVIOR_006": {"category": "BEHAVIOR", "description": "Login hour is outside the established personal pattern", "points": RISK_RULE_POINTS["BEHAVIOR_UNUSUAL_HOUR"]},
+    "BEHAVIOR_007": {"category": "BEHAVIOR", "description": "Multiple distinct accounts attempted from the same IP", "points": RISK_RULE_POINTS["BEHAVIOR_MULTI_ACCOUNT_IP"]},
+    "DEVICE_007": {"category": "DEVICE", "description": "Bot or automation signal detected", "points": RISK_RULE_POINTS["DEVICE_BOT"]},
+    "NETWORK_007": {"category": "NETWORK", "description": "IP is on a confirmed blacklist", "points": RISK_RULE_POINTS["NETWORK_BLACKLIST"]},
+    "ACCOUNT_001": {"category": "ACCOUNT", "description": "Credential leak indicator (reference signal)", "points": RISK_RULE_POINTS["ACCOUNT_CREDENTIAL_LEAKED"]},
+    "ACCOUNT_002": {"category": "ACCOUNT", "description": "Account was recently recovered", "points": RISK_RULE_POINTS["ACCOUNT_RECENTLY_RECOVERED"]},
     "SESSION_001": {"category": "SESSION", "description": "Session context appears normal", "points": 0},
-    "SESSION_002": {"category": "SESSION", "description": "Unusual session context", "points": 5},
-    "SESSION_003": {"category": "SESSION", "description": "Session replay is confirmed", "points": 0, "hard_block": True},
-    "SESSION_004": {"category": "SESSION", "description": "Token/session tampering is confirmed", "points": 0, "hard_block": True},
+    "SESSION_002": {"category": "SESSION", "description": "Deprecated session scoring rule; not scored in V4", "points": 0, "deprecated": True},
+    "SESSION_003": {"category": "SESSION", "description": "Deprecated session replay rule; handled outside V4 scoring", "points": 0, "deprecated": True},
+    "SESSION_004": {"category": "SESSION", "description": "Deprecated session tampering rule; handled outside V4 scoring", "points": 0, "deprecated": True},
     "AI_ANOMALY": {"category": "AI_ANOMALY", "description": "Gemini anomaly contribution", "points": 0},
 }
+for _fixed_rule_id in RISK_FIXED_RULE_IDS:
+    RULE_CATALOG[_fixed_rule_id]["fixed"] = True
 
 DEFAULT_RISK_ENGINE_V2_CONFIG: dict[str, Any] = {
-    "version": "risk-v3.0.0",
+    "version": RISK_POLICY_VERSION,
     "enabled": True,
     "ai_enabled": True,
     "ai_score_enabled": False,
@@ -80,7 +82,7 @@ DEFAULT_RISK_ENGINE_V2_CONFIG: dict[str, Any] = {
     "network_failed_threshold": 5,
     "engine_mode": "OBSERVE",
     "category_caps": deepcopy(CATEGORY_CAPS),
-    "thresholds": {"allow_max": 19, "monitor_max": 39, "step_up_max": 79, "block_min": 80},
+    "thresholds": deepcopy(RISK_THRESHOLDS),
     "block_min_independent_signals": 2,
     "rules": {
         rule_id: {"enabled": True, "points": int(rule["points"])}
@@ -92,10 +94,9 @@ DEFAULT_RISK_ENGINE_V2_CONFIG: dict[str, Any] = {
 def validate_risk_config(config: dict[str, Any]) -> dict[str, Any]:
     """Merge a partial config into defaults and reject unsafe/incoherent values."""
     if not isinstance(config, dict):
-        raise ValueError("Risk Engine V2 config must be an object")
+        raise ValueError("Risk Engine V4 config must be an object")
     merged = deepcopy(DEFAULT_RISK_ENGINE_V2_CONFIG)
-    # Upgrade persisted V2 policies in memory. Preserve operator rule enablement,
-    # but install the reviewed V3 caps and bands without writing to the database.
+    # Preserve rule enablement while migrating old policies in memory.
     stored_version = str(config.get("version", ""))
     is_legacy_v2 = stored_version.startswith("risk-v2")
     for key in ("version", "enabled", "ai_enabled", "ai_score_enabled", "ai_max_points", "ai_timeout_seconds", "ai_min_confidence", "velocity_window_seconds", "network_failed_threshold", "engine_mode", "block_min_independent_signals"):
@@ -107,7 +108,7 @@ def validate_risk_config(config: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(f"{key} must be an object")
             merged[key].update(config[key])
     if is_legacy_v2:
-        merged["version"] = "risk-v3.0.0"
+        merged["version"] = RISK_POLICY_VERSION
         merged["category_caps"] = deepcopy(CATEGORY_CAPS)
         merged["thresholds"] = deepcopy(DEFAULT_RISK_ENGINE_V2_CONFIG["thresholds"])
         merged["engine_mode"] = "OBSERVE"
@@ -115,27 +116,32 @@ def validate_risk_config(config: dict[str, Any]) -> dict[str, Any]:
         merged["block_min_independent_signals"] = 2
         for rule_id, defaults in DEFAULT_RISK_ENGINE_V2_CONFIG["rules"].items():
             old = (config.get("rules") or {}).get(rule_id, {})
-            # Caps may shrink. Clamp existing values to the V3 category ceiling.
+            # Preserve rule switches while clamping to the current fixed category ceiling.
             merged["rules"][rule_id] = {
                 "enabled": old.get("enabled", defaults["enabled"]),
-                "points": min(int(old.get("points", defaults["points"])), CATEGORY_CAPS[RULE_CATALOG[rule_id]["category"]]),
+                "points": int(defaults["points"]),
             }
+    # V4 scoring caps, rule weights, and decision bands are fixed; retain only
+    # explicit enable/disable switches for non-hard-block rules.
+    merged["category_caps"] = deepcopy(CATEGORY_CAPS)
+    merged["thresholds"] = deepcopy(RISK_THRESHOLDS)
+    merged["version"] = RISK_POLICY_VERSION
     if merged["ai_score_enabled"]:
-        raise ValueError("Gemini remains advisory-only in Risk Engine V3; ai_score_enabled must be false")
+        raise ValueError("Gemini remains advisory-only in Risk Engine V4; ai_score_enabled must be false")
     unknown_top_level = set(config) - {
         "version", "enabled", "ai_enabled", "ai_score_enabled", "ai_max_points", "ai_timeout_seconds",
         "ai_min_confidence", "velocity_window_seconds", "network_failed_threshold", "engine_mode", "block_min_independent_signals",
         "category_caps", "thresholds", "rules",
     }
     if unknown_top_level:
-        raise ValueError(f"Unknown Risk Engine V2 config keys: {', '.join(sorted(unknown_top_level))}")
+        raise ValueError(f"Unknown Risk Engine V4 config keys: {', '.join(sorted(unknown_top_level))}")
     if not isinstance(merged["version"], str) or not merged["version"].strip() or len(merged["version"]) > 40:
         raise ValueError("version must be a non-empty string of at most 40 characters")
     for name in ("enabled", "ai_enabled", "ai_score_enabled"):
         if not isinstance(merged[name], bool):
             raise ValueError(f"{name} must be boolean")
     if not merged["enabled"]:
-        raise ValueError("Risk Engine V2 must remain enabled as the server-side decision source")
+        raise ValueError("Risk Engine V4 must remain enabled as the server-side decision source")
     for name, low, high in (("ai_max_points", 0, 5), ("ai_timeout_seconds", 1, 10), ("velocity_window_seconds", 60, 86400), ("network_failed_threshold", 1, 1000)):
         value = merged[name]
         if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
@@ -146,48 +152,48 @@ def validate_risk_config(config: dict[str, Any]) -> dict[str, Any]:
     unknown_categories = set(merged["category_caps"]) - set(CATEGORY_CAPS)
     if unknown_categories:
         raise ValueError(f"Unknown risk categories: {', '.join(sorted(unknown_categories))}")
-    unknown_thresholds = set(merged["thresholds"]) - {"allow_max", "monitor_max", "step_up_max", "block_min"}
+    unknown_thresholds = set(merged["thresholds"]) - set(RISK_THRESHOLDS)
     if unknown_thresholds:
         raise ValueError(f"Unknown risk thresholds: {', '.join(sorted(unknown_thresholds))}")
     for category, default_cap in CATEGORY_CAPS.items():
         cap = merged["category_caps"].get(category)
         if isinstance(cap, bool) or not isinstance(cap, int) or not 0 <= cap <= default_cap:
             raise ValueError(f"category_caps.{category} must be between 0 and {default_cap}")
-    if merged["category_caps"]["LOCATION"] != 15:
-        raise ValueError("LOCATION category cap is fixed at 15 points")
+    if merged["category_caps"]["LOCATION"] != RISK_CATEGORY_CAPS["LOCATION"]:
+        raise ValueError(f"LOCATION category cap is fixed at {RISK_CATEGORY_CAPS['LOCATION']} points")
     if merged["category_caps"]["AUTHENTICATION"] != 0:
         raise ValueError("Authentication is handled by Security Gate and must have a zero-point cap")
-    if sum(merged["category_caps"].values()) != 100:
-        raise ValueError("category caps must total 100 points")
+    if sum(merged["category_caps"][name] for name in RISK_SCORE_CATEGORIES) != RISK_SCORE_MAX:
+        raise ValueError(f"scored category caps must total {RISK_SCORE_MAX} points")
     if merged["engine_mode"] not in {"OBSERVE", "ENFORCE"}:
         raise ValueError("engine_mode must be OBSERVE or ENFORCE")
     independent_count = merged["block_min_independent_signals"]
     if isinstance(independent_count, bool) or not isinstance(independent_count, int) or not 1 <= independent_count <= 6:
         raise ValueError("block_min_independent_signals must be between 1 and 6")
     threshold_values = merged["thresholds"]
-    names = ("allow_max", "monitor_max", "step_up_max", "block_min")
+    names = tuple(RISK_THRESHOLDS)
     if any(isinstance(threshold_values.get(name), bool) or not isinstance(threshold_values.get(name), int) for name in names):
         raise ValueError("all risk thresholds must be integers")
-    allow_max, monitor_max, step_up_max, block_min = (threshold_values[name] for name in names)
-    if not (0 <= allow_max < monitor_max < step_up_max < block_min <= 95):
-        raise ValueError("thresholds must satisfy 0 <= allow_max < monitor_max < step_up_max < block_min <= 95")
-    if (allow_max, monitor_max, step_up_max, block_min) != (19, 39, 79, 80):
-        # V3's initial decision bands are reviewed defaults. Admins may tune them later.
-        pass
+    allow_max, step_up_max, block_min = (threshold_values[name] for name in names)
+    expected_thresholds = (RISK_THRESHOLDS["allow_max"], RISK_THRESHOLDS["step_up_max"], RISK_THRESHOLDS["block_min"])
+    if (allow_max, step_up_max, block_min) != expected_thresholds:
+        raise ValueError(f"thresholds are fixed at 0-29 ALLOW, 30-64 STEP_UP, and 65-{RISK_SCORE_MAX} BLOCK")
     for rule_id, rule_default in RULE_CATALOG.items():
         entry = merged["rules"].get(rule_id, {"enabled": True, "points": int(rule_default["points"])})
         if not isinstance(entry, dict) or not isinstance(entry.get("enabled", True), bool):
             raise ValueError(f"rules.{rule_id} must include a boolean enabled flag")
         if rule_default.get("hard_block") and entry.get("enabled", True) is not True:
             raise ValueError(f"Hard-block rule {rule_id} cannot be disabled")
-        points = entry.get("points", int(rule_default["points"]))
-        if isinstance(points, bool) or not isinstance(points, int) or not 0 <= points <= CATEGORY_CAPS[rule_default["category"]]:
-            raise ValueError(f"rules.{rule_id}.points is outside its category cap")
-        merged["rules"][rule_id] = {"enabled": entry.get("enabled", True), "points": points}
+        # The V4 catalog is authoritative: API clients cannot change a rule's
+        # fixed weight by submitting a custom config.
+        merged["rules"][rule_id] = {
+            "enabled": True if rule_id in RISK_FIXED_RULE_IDS else entry.get("enabled", True),
+            "points": int(rule_default["points"]),
+        }
         if rule_default.get("deprecated"):
             merged["rules"][rule_id] = {"enabled": False, "points": 0}
     for rule_id, points in {
-        "LOCATION_KNOWN": 0, "LOCATION_NEW": 15, "LOCATION_FIRST_LOGIN": 0,
+        "LOCATION_KNOWN": 0, "LOCATION_NEW": RISK_RULE_POINTS["LOCATION_NEW"], "LOCATION_FIRST_LOGIN": 0,
         "LOCATION_UNKNOWN": 0, "LOCATION_UNAVAILABLE": 0, "LOCATION_ERROR": 0,
     }.items():
         merged["rules"][rule_id] = {"enabled": True, "points": points}
@@ -198,7 +204,7 @@ def validate_risk_config(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def effective_risk_config(config: dict[str, Any] | None) -> dict[str, Any]:
-    """Validate the standalone V2 configuration object."""
+    """Validate and normalize the V4 policy while preserving the v2 API shape."""
     return validate_risk_config(config or {})
 
 
@@ -254,37 +260,19 @@ def evaluateHardRules(context: dict[str, Any], config: dict[str, Any]) -> list[d
         "AUTH_005": (context.get("credential_exists") is False, "Credential does not exist"),
         "AUTH_006": (context.get("credential_revoked") is True, "Credential is revoked"),
         "AUTH_007": (context.get("account_active") is False, "Account is disabled or locked"),
-        "DEVICE_006": (context.get("device_blacklisted") is True, "Device blacklist match was explicitly confirmed"),
-        "SESSION_003": (context.get("session_replay_confirmed") is True, "Session replay was explicitly confirmed"),
-        "SESSION_004": (context.get("session_tampering_confirmed") is True, "Session/token tampering was explicitly confirmed"),
+        "HR_IP_BLACKLIST_NEW_LOCATION": (context.get("ip_blacklisted") is True and context.get("location_rule_id") == "LOCATION_NEW", "Blacklisted IP combined with a new location"),
     }
     evidence_meta = context.get("_evidence", {})
     return [
         _rule_factor(rule_id, evidence={"verified_signal": True}, reason=reason, metadata=evidence_meta.get(rule_id, {"source": "server_authentication", "status": "AVAILABLE", "confidence": 1.0, "independence_key": "security_gate"}))
         for rule_id, (triggered, reason) in checks.items()
-        if triggered and config["rules"][rule_id]["enabled"]
+        if triggered and (rule_id not in config["rules"] or config["rules"][rule_id]["enabled"])
     ]
 
 
 def applyCorrelationRules(context: dict[str, Any], factors: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep every triggered rule in the audit, marking correlated evidence as suppressed."""
-    out = [dict(factor) for factor in factors]
-    ids = {factor["rule_id"] for factor in out}
-    suppress: dict[str, str] = {}
-    if "DEVICE_002" in ids:
-        suppress.update({"DEVICE_003": "CORRELATED_WITH_NEW_BROWSER", "DEVICE_004": "CORRELATED_WITH_NEW_BROWSER"})
-    # These provider findings often describe the same IP reputation event.
-    provider_findings = [factor for factor in out if factor["rule_id"] in {"NETWORK_003", "NETWORK_004", "NETWORK_005"}]
-    if len(provider_findings) > 1:
-        strongest = max(provider_findings, key=lambda item: (item["configured_points"], item["rule_id"]))
-        for factor in provider_findings:
-            if factor is not strongest:
-                suppress[factor["rule_id"]] = "CORRELATED_NETWORK_PROVIDER_SIGNAL"
-    for factor in out:
-        reason = suppress.get(factor["rule_id"])
-        if reason and int(factor["configured_points"]) > 0:
-            factor["suppressed_reason"] = reason
-    return out
+    """Preserve triggered V4 evidence; category caps handle accumulated points."""
+    return [dict(factor) for factor in factors]
 
 
 def aggregateCategoryScores(factors: list[dict[str, Any]], config: dict[str, Any]) -> list[dict[str, Any]]:
@@ -309,9 +297,8 @@ def aggregateCategoryScores(factors: list[dict[str, Any]], config: dict[str, Any
 
 
 def calculateFinalRiskScore(categories: list[dict[str, Any]], hard_block: bool) -> int:
-    # Return awarded rule points as-is. Security Gate and Gemini are excluded;
-    # the deterministic categories therefore have a maximum of 95 points.
-    return min(95, sum(int(category["score"]) for category in categories))
+    # Group scores are capped during aggregation; enforce the overall ceiling too.
+    return min(RISK_SCORE_MAX, sum(int(category["score"]) for category in categories))
 
 
 def evaluateDecisionPolicy(
@@ -322,14 +309,10 @@ def evaluateDecisionPolicy(
 ) -> tuple[str, str]:
     if hard_block:
         return "CRITICAL", "BLOCK"
-    if score >= config["thresholds"]["block_min"] and independent_high_confidence_signals >= config["block_min_independent_signals"]:
+    if score >= config["thresholds"]["block_min"]:
         return "CRITICAL", "BLOCK"
-    if score > config["thresholds"]["step_up_max"] or score >= config["thresholds"]["block_min"]:
+    if score > RISK_THRESHOLDS["allow_max"]:
         return "HIGH", "STEP_UP"
-    if score > config["thresholds"]["monitor_max"]:
-        return "HIGH", "STEP_UP"
-    if score > config["thresholds"]["allow_max"]:
-        return "GUARDED", "MONITOR"
     return "LOW", "ALLOW"
 
 
@@ -337,12 +320,11 @@ def evaluate_risk_v2(
     context: dict[str, Any],
     *,
     config: dict[str, Any] | None = None,
-    ai_analyzer: Callable[[dict[str, Any], int], GeminiAnomalyResult] | None = None,
-    ai_status_on_error: str = "UNAVAILABLE",
 ) -> dict[str, Any]:
+    """Evaluate deterministic V4 rules; Gemini runs separately after commit."""
     effective = validate_risk_config(config or {})
     if not effective["enabled"]:
-        raise ValueError("Risk Engine V2 is disabled; refusing to silently bypass server-side risk policy")
+        raise ValueError("Risk Engine V4 is disabled; refusing to silently bypass server-side risk policy")
     effective["coverage"] = context.get("_coverage", {})
     evaluated_at = datetime.now(timezone.utc).isoformat()
     hard_factors = evaluateHardRules(context, effective)
@@ -353,24 +335,28 @@ def evaluate_risk_v2(
         ("DEVICE_002", "known_device", False, "Device is not recognized from account history"),
         ("DEVICE_003", "fingerprint_change", "minor", "Device fingerprint changed slightly"),
         ("DEVICE_004", "fingerprint_change", "significant", "Device fingerprint changed significantly"),
+        ("DEVICE_004", "unfamiliar_browser_os", True, "Browser or operating system is unfamiliar"),
         ("DEVICE_005", "device_abuse_history", True, "Prior abuse history is available for this device"),
         ("NETWORK_001", "known_ip", True, "IP was observed in prior account login history"),
         ("NETWORK_002", "known_ip", False, "IP differs from available prior account login history"),
-        ("NETWORK_003", "vpn_detected", True, "VPN/proxy was reported by an integrated provider"),
+        ("NETWORK_003", "vpn_datacenter_detected", True, "VPN or datacenter was reported by an integrated provider"),
         ("NETWORK_004", "ip_reputation_bad", True, "An integrated provider reported bad IP reputation"),
-        ("NETWORK_005", "ip_threat_confirmed", True, "Threat intelligence explicitly confirmed a dangerous IP"),
+        ("NETWORK_005", "tor_detected", True, "IP was identified as a Tor exit node"),
         ("NETWORK_006", "ip_failed_velocity_high", True, "High IP/subnet failure velocity was observed"),
+        ("NETWORK_007", "ip_blacklisted", True, "IP is on the configured blacklist"),
+        ("DEVICE_007", "bot_detected", True, "A bot or automation signal was observed"),
+        ("BEHAVIOR_007", "multi_account_same_ip", True, "Multiple distinct accounts attempted from the same IP"),
+        ("ACCOUNT_001", "credential_leaked", True, "Credential leak signal is advisory account evidence"),
+        ("ACCOUNT_002", "recently_recovered_sensitive_action", True, "Sensitive action followed recent account recovery"),
         ("BEHAVIOR_002", "login_frequency_unusual", True, "Login frequency is outside the observed account norm"),
         ("BEHAVIOR_006", "login_hour_unusual", True, "Login hour is outside the established personal pattern"),
         ("SESSION_002", "session_context_unusual", True, "Session context is explicitly marked unusual"),
-        ("SESSION_003", "session_replay_confirmed", True, "Session replay was explicitly confirmed"),
-        ("SESSION_004", "session_tampering_confirmed", True, "Session/token tampering was explicitly confirmed"),
     ):
         if rule_id == "DEVICE_002" and context.get("fingerprint_change") == "minor":
             # A version-only browser signature change is a lower-risk variant,
             # not an additional new-device event.
             continue
-        if context.get(signal_key) == signal_value and effective["rules"][rule_id]["enabled"]:
+        if context.get(signal_key) == signal_value and effective["rules"][rule_id]["enabled"] and not any(factor["rule_id"] == rule_id for factor in factors):
             # Hard-rule factors are emitted by evaluateHardRules, not duplicated here.
             if RULE_CATALOG[rule_id].get("hard_block"):
                 continue
@@ -391,14 +377,11 @@ def evaluate_risk_v2(
         ))
     failed_count = context.get("failed_attempts_window")
     if isinstance(failed_count, int) and not isinstance(failed_count, bool) and failed_count >= 3:
-        band = "BEHAVIOR_005" if failed_count > 10 else "BEHAVIOR_004" if failed_count >= 6 else "BEHAVIOR_003"
+        band = "BEHAVIOR_003"
         if effective["rules"][band]["enabled"]:
             factors.append(_rule_factor(band, points=effective["rules"][band]["points"], evidence={"failed_attempts": failed_count, "window_seconds": effective["velocity_window_seconds"]}, metadata=context.get("_evidence", {}).get("failed_attempts_window")))
     if context.get("login_behavior_normal") is True and effective["rules"]["BEHAVIOR_001"]["enabled"]:
         factors.append(_rule_factor("BEHAVIOR_001", points=0, evidence={"login_behavior_normal": True}, metadata=context.get("_evidence", {}).get("login_behavior_normal")))
-    if context.get("session_replay_confirmed") is True and effective["rules"]["SESSION_003"]["enabled"]:
-        # Added by evaluateHardRules; avoid scoring duplicate.
-        pass
     # Emit an explicit zero-point factor for a verified Passkey success so the
     # authentication category remains visible in the audit breakdown.
     if context.get("fido_verified") is True and effective["rules"]["AUTH_001"]["enabled"] and not hard_block:
@@ -409,52 +392,11 @@ def evaluate_risk_v2(
         for key in ("known_device", "failed_attempts_window", "login_hour_utc", "challenge_duration_seconds", "known_ip", "ip_failed_velocity_high", "login_frequency_unusual", "login_hour_unusual", "active_session_count")
         if context.get(key) is not None
     }
-    ai_evidence_ids = {f"signal_{name}" for name in allowed_ai_signals}
     ai_enabled = bool(effective["ai_enabled"] and effective["rules"]["AI_ANOMALY"]["enabled"])
-    ai_status = "DISABLED" if not ai_enabled or hard_block else "UNAVAILABLE"
-    ai_result: GeminiAnomalyResult | None = None
-    ai_error: str | None = None
-    if ai_enabled and ai_analyzer is not None and not hard_block:
-        try:
-            ai_result = ai_analyzer(allowed_ai_signals, int(effective["ai_max_points"]))
-            point_ranges = {"NORMAL": {0}, "LOW": {1}, "MEDIUM": {2, 3}, "HIGH": {4, 5}}
-            if (
-                ai_result.anomaly_level not in point_ranges
-                or isinstance(ai_result.risk_points, bool)
-                or not isinstance(ai_result.risk_points, int)
-                or (ai_result.anomaly_detected is None and ai_result.risk_points not in point_ranges.get(ai_result.anomaly_level, set()))
-                or (ai_result.anomaly_detected is not None and ai_result.risk_points != 0)
-                or ai_result.risk_points > int(effective["ai_max_points"])
-                or not math_is_unit_interval(ai_result.confidence)
-                or ai_result.confidence < float(effective["ai_min_confidence"])
-                or not isinstance(ai_result.signals, (list, tuple))
-                or any(signal not in allowed_ai_signals for signal in ai_result.signals)
-                or ai_result.anomaly_detected is not None and not isinstance(ai_result.anomaly_detected, bool)
-                or any(evidence_id not in ai_evidence_ids for evidence_id in ai_result.supporting_evidence_ids)
-                or not isinstance(ai_result.reasoning, str)
-                or not ai_result.reasoning.strip()
-                or len(ai_result.reasoning) > 500
-                or ai_result.recommendation not in {"MONITOR", "NONE"}
-            ):
-                raise ValueError("AI anomaly result failed server-side validation")
-            ai_status = "SUCCESS"
-            if ai_result.risk_points and effective["ai_score_enabled"]:
-                factors.append(_rule_factor(
-                    "AI_ANOMALY",
-                    points=ai_result.risk_points,
-                    evidence={"anomaly_level": ai_result.anomaly_level, "confidence": ai_result.confidence, "signals": list(ai_result.signals)},
-                    reason=ai_result.reasoning,
-                    metadata={"source": f"gemini:{effective['version']}", "status": "AVAILABLE", "confidence": ai_result.confidence, "independence_key": "ai_advisory"},
-                ))
-            elif ai_result.risk_points:
-                factors.append({**_rule_factor("AI_ANOMALY", points=ai_result.risk_points, evidence={"anomaly_level": ai_result.anomaly_level, "confidence": ai_result.confidence, "signals": list(ai_result.signals)}, reason=ai_result.reasoning, metadata={"source": f"gemini:{effective['version']}", "status": "AVAILABLE", "confidence": ai_result.confidence, "independence_key": "ai_advisory"}), "suppressed_reason": "AI_ADVISORY_ONLY"})
-        except Exception as exc:  # AI is advisory; rule scoring continues safely.
-            ai_status = getattr(exc, "status", "INVALID" if isinstance(exc, ValueError) else ai_status_on_error)
-            ai_error = getattr(exc, "error_code", "AI_ANALYSIS_UNAVAILABLE")
-
+    ai_status = "DISABLED" if not ai_enabled or hard_block else "QUEUED" if context.get("_ai_async") is True else "UNAVAILABLE"
     factors = applyCorrelationRules(context, factors)
     categories = aggregateCategoryScores(factors, effective)
-    score_max = sum(CATEGORY_CAPS[name] for name in CATEGORY_CAPS if name not in {"AUTHENTICATION", "AI_ANOMALY"})
+    score_max = sum(CATEGORY_CAPS[name] for name in RISK_SCORE_CATEGORIES)
     score = calculateFinalRiskScore(categories, hard_block)
     factor_list = [factor for category in categories for factor in category["factors"]]
     independent_keys = {
@@ -471,8 +413,6 @@ def evaluate_risk_v2(
     else:
         reasons = [factor["reason"] for factor in factor_list if factor["points"] > 0]
     explanation = "; ".join(reasons) if reasons else "No configured risk rule was triggered by available signals."
-    if ai_result is not None and ai_result.reasoning.strip():
-        explanation = f"{explanation} Gemini: {ai_result.reasoning.strip()}"
     return {
         "score": score,
         "score_max": score_max,
@@ -490,19 +430,19 @@ def evaluate_risk_v2(
         "category_scores": {item["category"].lower(): {"score": item["score"], "max": item["max_score"], "status": item["status"]} for item in categories},
         "factors": factor_list,
         "ai_status": ai_status,
-        "ai_points": next((factor["points"] for factor in factor_list if factor["category"] == "AI_ANOMALY"), 0),
+        "ai_points": 0,
         "ai_suggested_points": 0,
-        "ai_anomaly_detected": ai_result.anomaly_detected if ai_result else None,
-        "ai_severity": ai_result.anomaly_level if ai_result else None,
-        "ai_supporting_evidence_ids": list(ai_result.supporting_evidence_ids) if ai_result else [],
-        "ai_explanation": ai_result.reasoning if ai_result else None,
-        "ai_score_enabled": effective["ai_score_enabled"],
-        "ai_max_points": effective["ai_max_points"],
-        "ai_confidence": ai_result.confidence if ai_result else None,
-        "ai_reasoning": ai_result.reasoning if ai_result else None,
-        "ai_signals": list(ai_result.signals) if ai_result else [],
-        "ai_recommendation": ai_result.recommendation if ai_result else None,
-        "ai_error": ai_error,
+        "ai_anomaly_detected": None,
+        "ai_severity": None,
+        "ai_supporting_evidence_ids": [],
+        "ai_explanation": None,
+        "ai_score_enabled": False,
+        "ai_max_points": 0,
+        "ai_confidence": None,
+        "ai_reasoning": None,
+        "ai_signals": [],
+        "ai_recommendation": None,
+        "ai_error": None,
         "explanation": explanation,
         "config_version": effective["version"],
         "evaluated_at": evaluated_at,
@@ -518,7 +458,3 @@ def evaluate_risk_v2(
 def risk_v2_api_result(result: dict[str, Any]) -> dict[str, Any]:
     """Return a detached JSON-safe response/persistence snapshot."""
     return deepcopy(result)
-
-
-def math_is_unit_interval(value: Any) -> bool:
-    return not isinstance(value, bool) and isinstance(value, (int, float)) and 0 <= value <= 1

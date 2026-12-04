@@ -23,7 +23,7 @@ class GeminiAnomalyError(RuntimeError):
 
 
 class GeminiAnomalyAnalyst:
-    PROMPT_VERSION = "fidoguard-risk-v3.2"
+    PROMPT_VERSION = "fidoguard-risk-v4.0"
 
     def __init__(self, api_key: str, model: str, timeout_seconds: int = 4, min_confidence: float = 0.35) -> None:
         self.api_key = api_key

@@ -1,4 +1,4 @@
-"""Build the small, server-derived signal set used by Risk Engine V2."""
+"""Build server-derived evidence for Risk Engine V4."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models.entities import AuditLog, Device, LoginAttempt, RiskAssessment, RiskEngineV2Policy, RiskPolicy, User, UserSession
-from app.services.gemini_anomaly import GeminiAnomalyAnalyst, GeminiAnomalyError
 from app.services.risk_v2 import effective_risk_config, evaluate_risk_v2
 from app.services.risk_evidence import HttpNetworkIntelProvider, MaxMindGeoIPProvider, assess_location_evidence, normalize_ip
 
@@ -149,6 +148,20 @@ def evaluate_login_risk_v2(
         LoginAttempt.created_at >= failed_since,
         LoginAttempt.id != attempt.id,
     )) or 0
+    accounts_from_ip = db.scalar(
+        select(func.count(func.distinct(LoginAttempt.user_id))).where(
+            LoginAttempt.ip_address == attempt.ip_address,
+            LoginAttempt.user_id.is_not(None),
+            LoginAttempt.created_at >= failed_since,
+            LoginAttempt.id != attempt.id,
+        )
+    ) or 0
+    multi_account_ip = int(accounts_from_ip) + 1 >= 3
+    recent_recovery = db.scalar(select(AuditLog.id).where(
+        AuditLog.actor_id == user.id,
+        AuditLog.action == "recovery_code_used",
+        AuditLog.created_at >= now - timedelta(hours=24),
+    ).limit(1)) is not None
     if risk_policy is not None and attempt.method == "passkey":
         velocity_window = int(risk_config["velocity_window_seconds"])
         velocity_limit = int(risk_policy.max_failed_attempts)
@@ -194,6 +207,10 @@ def evaluate_login_risk_v2(
         "session_context_unusual": int(active_sessions) > 5 if active_sessions is not None else None,
         "known_ip": known_ip,
         "ip_failed_velocity_high": ip_failures >= int(risk_config["network_failed_threshold"]),
+        "multi_account_same_ip": multi_account_ip,
+        "bot_detected": any(token in current_agent.lower() for token in ("headless", "selenium", "puppeteer", "playwright", "webdriver")),
+        "unfamiliar_browser_os": bool(previous_agent and current_agent and previous_agent != current_agent and not minor_ua_change),
+        "recently_recovered_sensitive_action": recent_recovery,
     }
     if challenge_duration_seconds is not None:
         context["challenge_duration_seconds"] = min(max(int(challenge_duration_seconds), 0), 3600)
@@ -213,6 +230,9 @@ def evaluate_login_risk_v2(
         "known_ip": {"source": "account_success_login_history", "status": coverage["NETWORK"], "confidence": 0.95 if known_ip is not None else None, "independence_key": "account_ip_history"},
         "failed_attempts_window": {"source": "login_attempts_database", "status": "AVAILABLE", "confidence": 1.0, "independence_key": "account_failures"},
         "ip_failed_velocity_high": {"source": "login_attempts_database", "status": "AVAILABLE", "confidence": 0.95, "independence_key": "ip_failures"},
+        "multi_account_same_ip": {"source": "distinct_accounts_same_ip_history", "status": "AVAILABLE", "confidence": 0.95, "independence_key": "ip_account_fanout"},
+        "bot_detected": {"source": "user_agent_automation_markers", "status": "AVAILABLE", "confidence": 0.75, "independence_key": "automation_signal"},
+        "unfamiliar_browser_os": {"source": "account_browser_os_history", "status": "AVAILABLE" if previous_agent else "INSUFFICIENT_DATA", "confidence": 0.85 if previous_agent else None, "independence_key": "browser_os_history"},
         "login_frequency_unusual": {"source": "successful_login_attempts_10m", "status": "AVAILABLE", "confidence": 0.85, "independence_key": "account_login_burst"},
         "login_hour_unusual": {"source": "trusted_passkey_history_60d", "status": behavior_coverage, "confidence": 0.8 if behavior_coverage == "AVAILABLE" else None, "independence_key": "account_behavior"},
         "session_context_unusual": {"source": "active_user_sessions", "status": session_coverage, "confidence": 0.85 if session_coverage == "AVAILABLE" else None, "independence_key": "active_session_load"},
@@ -267,11 +287,17 @@ def evaluate_login_risk_v2(
         network_status = network.status
     coverage["NETWORK"] = "PARTIAL"
     context["vpn_detected"] = network.vpn_or_proxy if network_confident else None
+    context["vpn_datacenter_detected"] = bool(network.vpn_or_proxy or network.datacenter) if network_confident else None
+    context["tor_detected"] = network.tor_exit if network_confident else None
+    context["ip_blacklisted"] = network.ip_blacklisted if network_confident else None
     context["ip_reputation_bad"] = network.reputation in {"bad", "malicious"} if network_confident else None
     context["ip_threat_confirmed"] = network.threat_confirmed if network_confident else None
     evidence["vpn_detected"] = {"source": network.source or "network_intel", "status": network_status, "confidence": network.confidence, "independence_key": "network_provider"}
     evidence["ip_reputation_bad"] = evidence["vpn_detected"]
     evidence["ip_threat_confirmed"] = evidence["vpn_detected"]
+    evidence["vpn_datacenter_detected"] = evidence["vpn_detected"]
+    evidence["tor_detected"] = evidence["vpn_detected"]
+    evidence["ip_blacklisted"] = evidence["vpn_detected"]
     context["_coverage"] = coverage
     context["_coverage_details"] = {
         "AUTHENTICATION": {"code": "AUTH_GATE_AVAILABLE" if authentication_method == "passkey" else "PASSWORD_AUTH_AVAILABLE"},
@@ -286,35 +312,38 @@ def evaluate_login_risk_v2(
     context["geoip_evidence"] = geoip.to_dict()
     context["network_evidence"] = {"status": network_status, "source": network.source, "confidence": network.confidence, "asn": network.asn, "reputation": network.reputation, "reason": network.reason}
     api_key = settings.gemini_api_key.get_secret_value().strip() if settings.gemini_api_key else ""
-    ai_status_on_error = "UNAVAILABLE"
-    analyzer = None
-    if risk_config["ai_enabled"] and api_key:
-        analyzer = GeminiAnomalyAnalyst(
-            api_key,
-            settings.gemini_model,
-            timeout_seconds=risk_config["ai_timeout_seconds"],
-            min_confidence=float(risk_config["ai_min_confidence"]),
-        )
-    elif risk_config["ai_enabled"]:
-        ai_status_on_error = "UNAVAILABLE"
-    coverage["AI_ANOMALY"] = "PARTIAL" if analyzer is not None else ("DISABLED" if not risk_config["ai_enabled"] else "UNAVAILABLE")
+    gemini_enabled = bool(risk_config["ai_enabled"] and api_key)
+    coverage["AI_ANOMALY"] = "PARTIAL" if gemini_enabled else ("DISABLED" if not risk_config["ai_enabled"] else "UNAVAILABLE")
+    if gemini_enabled:
+        context["_ai_async"] = True
 
-    def analyze(signals: dict[str, Any], maximum: int):
-        assert analyzer is not None
-        try:
-            return analyzer(signals, maximum)
-        except GeminiAnomalyError:
-            raise
-
-    evaluation = evaluate_risk_v2(
-        context,
-        config=risk_config,
-        ai_analyzer=analyze if analyzer is not None else None,
-        ai_status_on_error=ai_status_on_error,
-    )
-    evaluation["ai_model"] = settings.gemini_model if analyzer is not None else None
-    evaluation["ai_prompt_version"] = GeminiAnomalyAnalyst.PROMPT_VERSION if analyzer is not None else None
-    return evaluation, policy, {"risk_policy": risk_policy, "signals": context}
+    # The synchronous scorer never calls the provider. Gemini is scheduled by
+    # the route after the immutable score/decision snapshot has committed.
+    evaluation = evaluate_risk_v2(context, config=risk_config)
+    from app.services.gemini_anomaly import GeminiAnomalyAnalyst
+    evaluation["ai_model"] = settings.gemini_model if gemini_enabled else None
+    evaluation["ai_prompt_version"] = GeminiAnomalyAnalyst.PROMPT_VERSION if gemini_enabled else None
+    gemini_signals = {
+        "total_score": evaluation["score"],
+        "group_scores": {
+            category.upper(): int(score_data["score"])
+            for category, score_data in evaluation["category_scores"].items()
+            if category.upper() in {"DEVICE", "NETWORK", "LOCATION", "BEHAVIOR", "ACCOUNT"}
+        },
+        "triggered_rule_codes": sorted({
+            str(factor["rule_id"])
+            for factor in evaluation["factors"]
+            if int(factor.get("points", 0)) > 0
+        }),
+    }
+    gemini_task = {
+        "enabled": gemini_enabled and not evaluation.get("hard_block"),
+        "signals": gemini_signals,
+        "model": settings.gemini_model,
+        "timeout_seconds": int(risk_config["ai_timeout_seconds"]),
+        "min_confidence": float(risk_config["ai_min_confidence"]),
+    }
+    return evaluation, policy, {"risk_policy": risk_policy, "signals": context, "gemini_task": gemini_task}
 
 
 class LoginRateLimitExceeded(RuntimeError):

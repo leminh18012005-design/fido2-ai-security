@@ -3,6 +3,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, model_validator
+from app.risk_constants import RISK_SCORE_MAX
 
 
 class RiskEvaluationRequest(BaseModel):
@@ -20,7 +21,7 @@ class RiskEvaluationRequest(BaseModel):
 
 class RiskEvaluationResponse(BaseModel):
     success: bool = True
-    score: int = Field(ge=0, le=95)
+    score: int = Field(ge=0, le=RISK_SCORE_MAX)
     risk_level: Literal["LOW", "MEDIUM", "HIGH"]
     action: Literal["ALLOW", "STEP_UP", "BLOCK"]
     explanation: str
@@ -40,7 +41,7 @@ class RiskChatRequest(BaseModel):
 
     question: str = Field(min_length=1, max_length=1000)
     history: list[RiskChatMessage] = Field(default_factory=list, max_length=12)
-    score: int | None = Field(default=None, ge=0, le=100)
+    score: int | None = Field(default=None, ge=0, le=RISK_SCORE_MAX)
     risk_level: Literal["LOW", "MEDIUM", "HIGH"] | None = None
     action: Literal["ALLOW", "STEP_UP", "BLOCK"] | None = None
     explanation: str | None = Field(default=None, min_length=1, max_length=500)

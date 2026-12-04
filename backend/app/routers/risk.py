@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -69,7 +69,7 @@ def risk_chat(payload: RiskChatRequest, request: Request, auth: AuthenticatedUse
             "score": latest_v2.get("score"),
             "risk_level": {"LOW": "LOW", "GUARDED": "MEDIUM", "HIGH": "MEDIUM", "CRITICAL": "HIGH"}.get(latest_v2.get("level")),
             "action": {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}.get(latest_v2.get("decision")),
-            "explanation": latest_v2.get("explanation", "Latest Risk Engine V2 assessment") if latest_v2 else None,
+            "explanation": latest_v2.get("explanation", "Latest Risk Engine V4 assessment") if latest_v2 else None,
             "engine": "HYBRID RULE + AI" if latest_v2 else None,
         })
         credential_counts = {
@@ -163,7 +163,7 @@ def risk_chat(payload: RiskChatRequest, request: Request, auth: AuthenticatedUse
     summary="Evaluate a verified login attempt",
     description="Evaluates an existing login attempt. This endpoint never creates a session.",
 )
-def evaluate_risk(payload: RiskEvaluationRequest, request: Request, db: Session = Depends(get_db), auth: AuthenticatedUser = Depends(get_current_auth)) -> RiskEvaluationResponse:
+def evaluate_risk(payload: RiskEvaluationRequest, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db), auth: AuthenticatedUser = Depends(get_current_auth)) -> RiskEvaluationResponse:
     if payload.user_id != auth.user.id:
         raise HTTPException(status_code=404, detail="Login attempt was not found for this user")
     attempt = db.get(LoginAttempt, payload.login_attempt_id)
@@ -258,10 +258,12 @@ def evaluate_risk(payload: RiskEvaluationRequest, request: Request, db: Session 
                 risk_assessment_id=assessment.id,
                 type="high_risk_login",
                 severity="warning" if action == "STEP_UP" else "critical",
-                message=f"{'Additional verification required' if action == 'STEP_UP' else 'High-risk login blocked'} by Risk Engine V2: {explanation}",
+                message=f"{'Additional verification required' if action == 'STEP_UP' else 'High-risk login blocked'} by Risk Engine V4: {explanation}",
             ), notify_admins=True
         )
     db.commit()
+    from app.services.risk_gemini_background import schedule_gemini_analysis
+    schedule_gemini_analysis(background_tasks, assessment.id, integration.get("gemini_task"))
     return RiskEvaluationResponse(
         score=score, risk_level=level, action=action,
         explanation=explanation, engine="HYBRID RULE + AI", risk_v2=evaluation,

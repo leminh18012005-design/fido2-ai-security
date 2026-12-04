@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from webauthn import (
@@ -534,7 +534,7 @@ def login_options(payload: LoginOptionsRequest, request: Request, db: Session = 
 
 
 @router.post("/passkey/login/verify", response_model=LoginVerifyResponse, summary="Verify passkey and apply risk decision")
-def login_verify(payload: LoginVerifyRequest, request: Request, response: Response, db: Session = Depends(get_db)) -> LoginVerifyResponse:
+def login_verify(payload: LoginVerifyRequest, request: Request, response: Response, background_tasks: BackgroundTasks, db: Session = Depends(get_db)) -> LoginVerifyResponse:
     if payload.user_id is not None:
         user = db.get(User, payload.user_id)
     else:
@@ -691,9 +691,10 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
     result = SimpleNamespace(level=mapped_level, action=mapped_action, explanation=explanation, engine="HYBRID RULE + AI")
     result_context = {"risk_engine_v2": evaluation, "signals": evaluation["signals"]}
     active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
+    assessment_id = uuid4()
     db.add(
         RiskAssessment(
-            id=uuid4(),
+            id=assessment_id,
             login_attempt_id=attempt.id,
             model_id=active_model_id,
             policy_id=active_policy_id,
@@ -715,6 +716,8 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
     if result.action == "ALLOW":
         session, token = _new_session(db, user, attempt, credential, result.level, request, False)
         db.commit()
+        from app.services.risk_gemini_background import schedule_gemini_analysis
+        schedule_gemini_analysis(background_tasks, assessment_id, integration.get("gemini_task"))
         set_auth_cookie(response, token, session.expires_at)
         return LoginVerifyResponse(
             success=True, authentication="verified", score=int(overall_score),
@@ -755,10 +758,12 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
                 risk_assessment_id=assessment.id if assessment else None,
                 type="high_risk_login",
                 severity="warning",
-            message=f"Additional Passkey verification required by Risk Engine V2: {result.explanation}",
+            message=f"Additional Passkey verification required by Risk Engine V4: {result.explanation}",
             ), notify_admins=True
         )
         db.commit()
+        from app.services.risk_gemini_background import schedule_gemini_analysis
+        schedule_gemini_analysis(background_tasks, assessment_id, integration.get("gemini_task"))
         return LoginVerifyResponse(
             success=False, authentication="verified", score=int(overall_score),
             risk_level="MEDIUM", action="STEP_UP", engine=result.engine, step_up_required=True,
@@ -778,11 +783,13 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
             risk_assessment_id=assessment.id if assessment else None,
             type="high_risk_login",
             severity="critical",
-            message=f"Passkey login blocked by Risk Engine V2: {result.explanation}",
+            message=f"Passkey login blocked by Risk Engine V4: {result.explanation}",
         ), notify_admins=True
     )
     _audit(db, user.id, "high_risk_login_blocked", "login_attempt", str(attempt.id), request)
     db.commit()
+    from app.services.risk_gemini_background import schedule_gemini_analysis
+    schedule_gemini_analysis(background_tasks, assessment_id, integration.get("gemini_task"))
     return LoginVerifyResponse(
         success=False, authentication="verified", score=int(overall_score),
         risk_level="HIGH", action="BLOCK", engine=result.engine,
