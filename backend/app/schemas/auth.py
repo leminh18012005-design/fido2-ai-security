@@ -68,6 +68,10 @@ class LoginOptionsRequest(BaseModel):
         return self
 
 
+class PasskeyLoginFailureRequest(LoginOptionsRequest):
+    challenge: str = Field(min_length=1, max_length=512)
+
+
 class LoginVerifyRequest(BaseModel):
     user_id: UUID | None = None
     username: str | None = Field(default=None, min_length=1, max_length=255)
@@ -84,9 +88,9 @@ class LoginVerifyResponse(BaseModel):
     success: bool
     authentication: Literal["verified"]
     score: int = Field(ge=0, le=RISK_SCORE_MAX)
-    risk_level: Literal["LOW", "MEDIUM", "HIGH"]
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
     action: Literal["ALLOW", "STEP_UP", "BLOCK"]
-    engine: Literal["HYBRID RULE + AI"] = "HYBRID RULE + AI"
+    engine: str = "RISK ENGINE V4.1 + GEMINI AI SCORING"
     explanation: str | None = None
     risk_v2: dict[str, Any] | None = None
     session_id: UUID | None = None

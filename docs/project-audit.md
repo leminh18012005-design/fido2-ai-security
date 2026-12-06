@@ -31,7 +31,7 @@ Backend packages are declared in `backend/requirements.txt`; test-only packages 
 
 ## F. Architecture
 
-React/Vite + `@simplewebauthn/browser` calls FastAPI. FastAPI maps to PostgreSQL using synchronous SQLAlchemy. WebAuthn verification uses `webauthn` 2.8.0. Verified logins use Risk Engine V4: deterministic rules add their actual points directly, up to 95, and Gemini advisory contributes 0 points; the backend alone applies the login decision. Tester simulations remain separate from production login scoring.
+React/Vite + `@simplewebauthn/browser` calls FastAPI. FastAPI maps to PostgreSQL using synchronous SQLAlchemy. WebAuthn verification uses `webauthn` 2.8.0. Gemini is the primary Risk Engine V4.1 scorer: it evaluates server-observed evidence against fixed rules, group caps, and score bands. The backend validates the model output and blocks on scoring failure without a fallback score. OBSERVE is the default; Security Gate failures, locked accounts, and a confirmed blacklisted IP combined with a new location remain hard blocks. Tester simulations remain separate from production login scoring.
 
 ## G. Verification and remaining work
 
@@ -40,5 +40,5 @@ React/Vite + `@simplewebauthn/browser` calls FastAPI. FastAPI maps to PostgreSQL
 - Python compilation succeeds; 12 backend tests pass; the Vite production build succeeds.
 - The user interface loads locally and exposes sign-in, registration, first-time admin enrollment, and tester simulation.
 - Passkey registration and login still require a real authenticator in the user's browser. No passkeys were created during setup.
-- Gemini analysis requires a server-side `GEMINI_API_KEY`; if it is unavailable, deterministic rules continue and AI points stay at zero.
+- A server-side `GEMINI_API_KEY` is required for Gemini-primary scoring; if it is unavailable, login is blocked without a fallback score.
 - The bundled Python 3.12.14 runtime was used for validation; Python 3.14.7 was reported by the user but was not the runtime used by the project virtual environment.

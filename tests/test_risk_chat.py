@@ -50,7 +50,7 @@ def test_gemini_chat_answers_question_with_assessment_and_conversation(monkeypat
         risk_level="MEDIUM",
         action="STEP_UP",
         explanation="New device needs additional verification.",
-        engine="HYBRID RULE + AI",
+        engine="GEMINI AI",
     )
     account_context = {
         "scope": "authenticated_account_only",
@@ -232,8 +232,9 @@ def test_risk_chat_loads_only_authenticated_account_context(monkeypatch) -> None
         def __init__(self, _api_key, _model):
             pass
 
-        def answer(self, _payload, *, account_context):
+        def answer(self, _payload, *, account_context, tool_executor):
             captured_contexts.append(account_context)
+            assert callable(tool_executor)
             return "Account-scoped answer."
 
     db = FakeDB()
@@ -278,3 +279,71 @@ def test_risk_chat_loads_only_authenticated_account_context(monkeypatch) -> None
         user_id in statement.compile().params.values()
         for statement in db.statements
     )
+
+
+def test_gemini_chat_executes_predefined_database_tool_call(monkeypatch) -> None:
+    import app.services.risk_chat as risk_chat
+
+    responses = [
+        {
+            "candidates": [{
+                "content": {
+                    "role": "model",
+                    "parts": [{
+                        "functionCall": {
+                            "name": "get_my_login_summary",
+                            "args": {"days": 14},
+                        }
+                    }],
+                }
+            }]
+        },
+        {"candidates": [{"content": {"parts": [{"text": "Có 2 lần đăng nhập thất bại."}]}}]},
+    ]
+    request_bodies = []
+
+    class FakeResponse:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit: int) -> bytes:
+            return json.dumps(self.body).encode()
+
+    def fake_urlopen(request, timeout: float):
+        request_bodies.append(json.loads(request.data))
+        return FakeResponse(responses.pop(0))
+
+    tool_calls = []
+    def execute_tool(name, arguments):
+        tool_calls.append((name, arguments))
+        return {"period_days": 14, "total": 3, "by_status": {"failed": 2, "success": 1}}
+
+    monkeypatch.setattr(risk_chat, "urlopen", fake_urlopen)
+    answer = GeminiRiskChat("test-api-key", "test-model").answer(
+        RiskChatRequest(question="Có bao nhiêu lần đăng nhập thất bại trong 14 ngày?"),
+        tool_executor=execute_tool,
+    )
+
+    assert answer == "Có 2 lần đăng nhập thất bại."
+    assert tool_calls == [("get_my_login_summary", {"days": 14})]
+    assert request_bodies[0]["tools"] == risk_chat.GEMINI_RISK_CHAT_TOOLS
+    assert "tools" not in request_bodies[1]
+    assert request_bodies[1]["contents"][-1] == {
+        "role": "user",
+        "parts": [{
+            "functionResponse": {
+                "name": "get_my_login_summary",
+                "response": {
+                    "period_days": 14,
+                    "total": 3,
+                    "by_status": {"failed": 2, "success": 1},
+                },
+            }
+        }],
+    }

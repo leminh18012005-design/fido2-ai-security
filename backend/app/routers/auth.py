@@ -2,9 +2,10 @@ import json
 import secrets
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from webauthn import (
@@ -46,6 +47,7 @@ from app.schemas.auth import (
     CreateUserRequest,
     CreateUserResponse,
     LoginOptionsRequest,
+    PasskeyLoginFailureRequest,
     LoginVerifyRequest,
     LoginVerifyResponse,
     LogoutRequest,
@@ -58,7 +60,7 @@ from app.schemas.auth import (
 )
 from app.security import AuthenticatedUser, clear_auth_cookie, create_session_token, get_current_auth, hash_secret, set_auth_cookie
 from app.services.account_schema import requires_password_setup
-from app.services.login_risk_v2 import evaluate_login_risk_v2
+from app.services.login_risk_v2 import evaluate_failed_passkey_risk, evaluate_login_risk_v2
 from app.services.risk_v2 import effective_risk_config
 from app.utils.request import client_ip
 from app.services.notifications import create_brute_force_alert, notify_successful_login, persist_security_alert
@@ -124,7 +126,9 @@ def _get_or_create_device(db: Session, user: User, request: Request, now: dateti
     return device
 
 
-def _record_failed_passkey_attempt(db: Session, user: User, request: Request, now: datetime, reason: str) -> None:
+def _record_failed_passkey_attempt(
+    db: Session, user: User, request: Request, now: datetime, reason: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
     device = _get_or_create_device(db, user, request, now, count_login=False)
     attempt = LoginAttempt(
             id=uuid4(),
@@ -155,21 +159,37 @@ def _record_failed_passkey_attempt(db: Session, user: User, request: Request, no
         "unknown_credential": {"credential_exists": False},
         "invalid_user_handle": {"credential_exists": False},
     }.get(reason)
-    if hard_signal:
-        from app.services.risk_v2 import evaluate_risk_v2
-
-        v2_policy = db.scalar(select(RiskEngineV2Policy).where(RiskEngineV2Policy.is_active.is_(True)).limit(1))
-        risk_config = effective_risk_config(v2_policy.config if v2_policy else {})
-        risk_config["ai_enabled"] = False
-        evaluation = evaluate_risk_v2(hard_signal, config=risk_config)
-        db.add(RiskAssessment(
-            id=uuid4(), login_attempt_id=attempt.id,
-            policy_id=None, v2_score_fraction=float(evaluation["score"]) / 100,
-            risk_level="high", decision="deny",
-            features={"risk_engine_v2": evaluation, "signals": hard_signal},
-            explanation={"summary": evaluation["explanation"], "engine": "HYBRID RULE + AI", "risk_engine_v2": evaluation},
-        ))
-        _audit(db, user.id, "risk_engine_v2_hard_block", "login_attempt", str(attempt.id), request)
+    if hard_signal is None:
+        hard_signal = {"fido_verified": False}
+    evaluation, scoring_policy, risk_signals = evaluate_failed_passkey_risk(
+        db,
+        user=user,
+        attempt=attempt,
+        now=now,
+        security_signals=hard_signal,
+        response_language=request.headers.get("accept-language", "en"),
+    )
+    risk_level = {
+        "LOW": "low",
+        "GUARDED": "medium",
+        "HIGH": "medium",
+        "CRITICAL": "high",
+    }.get(str(evaluation["level"]), "high")
+    db.add(RiskAssessment(
+        id=uuid4(),
+        login_attempt_id=attempt.id,
+        policy_id=scoring_policy.id if scoring_policy else None,
+        v2_score_fraction=float(evaluation["score"]) / 100,
+        risk_level=risk_level,
+        decision="deny",
+        features={"risk_engine_v2": evaluation, "signals": risk_signals},
+        explanation={
+            "summary": evaluation["explanation"],
+            "engine": "GEMINI AI + SECURITY GATE",
+            "risk_engine_v2": evaluation,
+        },
+    ))
+    _audit(db, user.id, "risk_engine_v2_hard_block", "login_attempt", str(attempt.id), request)
     velocity_policy = db.scalar(select(RiskEngineV2Policy).where(RiskEngineV2Policy.is_active.is_(True)).limit(1))
     velocity_config = effective_risk_config(velocity_policy.config if velocity_policy else {})
     velocity_window_seconds = int(velocity_config["velocity_window_seconds"])
@@ -188,6 +208,7 @@ def _record_failed_passkey_attempt(db: Session, user: User, request: Request, no
     if failed_attempts >= threshold:
         create_brute_force_alert(db, user, method="Passkey", failed_count=failed_attempts)
     db.commit()
+    return evaluation, risk_signals
 
 
 def _new_session(
@@ -533,8 +554,47 @@ def login_options(payload: LoginOptionsRequest, request: Request, db: Session = 
     return option_data
 
 
+@router.post("/passkey/login/failure", summary="Record an authenticator failure for a valid Passkey challenge")
+def login_failure(
+    payload: PasskeyLoginFailureRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if payload.user_id is not None:
+        user = db.get(User, payload.user_id)
+    else:
+        user = db.scalar(select(User).where((User.username == payload.username) | (User.email == payload.username)))
+    if user is None:
+        raise HTTPException(status_code=404, detail="USER_NOT_FOUND")
+
+    challenge = db.scalar(
+        select(WebauthnChallenge)
+        .where(WebauthnChallenge.challenge == payload.challenge)
+        .with_for_update()
+    )
+    now = datetime.now(timezone.utc)
+    if (
+        challenge is None
+        or challenge.type != "authentication"
+        or challenge.user_id != user.id
+        or challenge.created_at < now - timedelta(minutes=10)
+    ):
+        raise HTTPException(status_code=400, detail="INVALID_CHALLENGE")
+    if challenge.used_at is not None:
+        raise HTTPException(status_code=409, detail="CHALLENGE_ALREADY_USED")
+
+    challenge.used_at = now
+    evaluation, signals = _record_failed_passkey_attempt(db, user, request, now, "authenticator_failed")
+    return {
+        "success": True,
+        "recorded": True,
+        "risk_v2": evaluation,
+        "failed_attempts_window": signals.get("failed_attempts_window", 0),
+    }
+
+
 @router.post("/passkey/login/verify", response_model=LoginVerifyResponse, summary="Verify passkey and apply risk decision")
-def login_verify(payload: LoginVerifyRequest, request: Request, response: Response, background_tasks: BackgroundTasks, db: Session = Depends(get_db)) -> LoginVerifyResponse:
+def login_verify(payload: LoginVerifyRequest, request: Request, response: Response, db: Session = Depends(get_db)) -> LoginVerifyResponse:
     if payload.user_id is not None:
         user = db.get(User, payload.user_id)
     else:
@@ -637,6 +697,7 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
             db, user=user, device=device, attempt=attempt, now=now,
             authentication_method="passkey",
             challenge_duration_seconds=int((now - challenge.created_at).total_seconds()),
+            response_language=request.headers.get("accept-language", "en"),
         )
     except Exception as exc:
         from app.services.login_risk_v2 import LoginRateLimitExceeded
@@ -683,17 +744,16 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
             },
         ))
     from types import SimpleNamespace
-    explanation = str(evaluation["explanation"])
-    if evaluation.get("ai_reasoning"):
-        explanation = f"{explanation} Gemini: {evaluation['ai_reasoning']}"
-    elif evaluation["ai_status"] != "SUCCESS":
-        explanation = f"{explanation} AI status: {evaluation['ai_status']}; deterministic rules continued without AI points."
-    result = SimpleNamespace(level=mapped_level, action=mapped_action, explanation=explanation, engine="HYBRID RULE + AI")
+    result = SimpleNamespace(
+        level=mapped_level,
+        action=mapped_action,
+        explanation=str(evaluation["explanation"]),
+        engine="RISK ENGINE V4.1 + GEMINI AI SCORING",
+    )
     result_context = {"risk_engine_v2": evaluation, "signals": evaluation["signals"]}
     active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
     assessment_id = uuid4()
-    db.add(
-        RiskAssessment(
+    risk_assessment = RiskAssessment(
             id=assessment_id,
             login_attempt_id=attempt.id,
             model_id=active_model_id,
@@ -704,20 +764,15 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
             features=result_context,
             explanation={"summary": result.explanation, "engine": result.engine, "risk_engine_v2": evaluation},
         )
-    )
+    db.add(risk_assessment)
     attempt.status = {"ALLOW": "success", "STEP_UP": "step_up_required", "BLOCK": "blocked"}[result.action]
     attempt.completed_at = now
     _audit(db, user.id, "passkey_login_risk_evaluated", "login_attempt", str(attempt.id), request)
     if evaluation["decision"] == "MONITOR":
         db.add(AuditLog(actor_id=user.id, action="risk_engine_v2_monitor", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": overall_score, "config_version": evaluation["config_version"]}))
-    if evaluation.get("engine_mode") == "OBSERVE" and evaluation["decision"] != "ALLOW":
-        db.add(AuditLog(actor_id=user.id, action="risk_engine_v3_observe_recommendation", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": overall_score, "recommended_action": evaluation["decision"], "effective_action": evaluation["effective_decision"], "config_version": evaluation["config_version"]}))
-
     if result.action == "ALLOW":
         session, token = _new_session(db, user, attempt, credential, result.level, request, False)
         db.commit()
-        from app.services.risk_gemini_background import schedule_gemini_analysis
-        schedule_gemini_analysis(background_tasks, assessment_id, integration.get("gemini_task"))
         set_auth_cookie(response, token, session.expires_at)
         return LoginVerifyResponse(
             success=True, authentication="verified", score=int(overall_score),
@@ -762,8 +817,6 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
             ), notify_admins=True
         )
         db.commit()
-        from app.services.risk_gemini_background import schedule_gemini_analysis
-        schedule_gemini_analysis(background_tasks, assessment_id, integration.get("gemini_task"))
         return LoginVerifyResponse(
             success=False, authentication="verified", score=int(overall_score),
             risk_level="MEDIUM", action="STEP_UP", engine=result.engine, step_up_required=True,
@@ -788,8 +841,6 @@ def login_verify(payload: LoginVerifyRequest, request: Request, response: Respon
     )
     _audit(db, user.id, "high_risk_login_blocked", "login_attempt", str(attempt.id), request)
     db.commit()
-    from app.services.risk_gemini_background import schedule_gemini_analysis
-    schedule_gemini_analysis(background_tasks, assessment_id, integration.get("gemini_task"))
     return LoginVerifyResponse(
         success=False, authentication="verified", score=int(overall_score),
         risk_level="HIGH", action="BLOCK", engine=result.engine,

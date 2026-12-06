@@ -22,10 +22,10 @@ class RiskEvaluationRequest(BaseModel):
 class RiskEvaluationResponse(BaseModel):
     success: bool = True
     score: int = Field(ge=0, le=RISK_SCORE_MAX)
-    risk_level: Literal["LOW", "MEDIUM", "HIGH"]
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
     action: Literal["ALLOW", "STEP_UP", "BLOCK"]
     explanation: str
-    engine: Literal["HYBRID RULE + AI"] = "HYBRID RULE + AI"
+    engine: str = "RISK ENGINE V4.1 + GEMINI AI SCORING"
     risk_v2: dict[str, object] | None = None
 
 
@@ -42,10 +42,10 @@ class RiskChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     history: list[RiskChatMessage] = Field(default_factory=list, max_length=12)
     score: int | None = Field(default=None, ge=0, le=RISK_SCORE_MAX)
-    risk_level: Literal["LOW", "MEDIUM", "HIGH"] | None = None
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] | None = None
     action: Literal["ALLOW", "STEP_UP", "BLOCK"] | None = None
     explanation: str | None = Field(default=None, min_length=1, max_length=500)
-    engine: Literal["HYBRID RULE + AI"] | None = None
+    engine: str | None = Field(default=None, max_length=100)
 
     @model_validator(mode="after")
     def validate_assessment_context(self) -> "RiskChatRequest":

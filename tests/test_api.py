@@ -27,6 +27,7 @@ def test_required_auth_and_risk_contract_routes_are_documented() -> None:
         "/auth/passkey/register/options",
         "/auth/passkey/register/verify",
         "/auth/passkey/login/options",
+        "/auth/passkey/login/failure",
         "/auth/passkey/login/verify",
         "/auth/passkey/logout",
         "/auth/password/register",
@@ -48,6 +49,88 @@ def test_required_auth_and_risk_contract_routes_are_documented() -> None:
     assert expected.issubset(paths)
     assert "/admin/device-trust-policies" not in paths
     assert "/admin/security-dashboard" not in paths
+
+
+def test_passkey_authenticator_failure_is_recorded_once_for_issued_challenge(monkeypatch) -> None:
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    import app.routers.auth as auth_router
+
+    user_id = uuid4()
+    challenge = SimpleNamespace(
+        type="authentication",
+        user_id=user_id,
+        created_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+        used_at=None,
+    )
+    db = MagicMock()
+    db.get.return_value = SimpleNamespace(id=user_id)
+    db.scalar.return_value = challenge
+    recorded = []
+    risk_evaluation = {"score": 12, "score_available": True, "factors": [{"rule_id": "BEHAVIOR_003", "points": 12}]}
+    monkeypatch.setattr(
+        auth_router,
+        "_record_failed_passkey_attempt",
+        lambda _db, user, _request, _now, reason: (
+            recorded.append((user.id, reason)) or risk_evaluation,
+            {"failed_attempts_window": 3},
+        ),
+    )
+
+    def override_db():
+        yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+    response = TestClient(app).post(
+        "/auth/passkey/login/failure",
+        json={"user_id": str(user_id), "challenge": "issued-challenge"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "success": True,
+        "recorded": True,
+        "risk_v2": risk_evaluation,
+        "failed_attempts_window": 3,
+    }
+    assert challenge.used_at is not None
+    assert recorded == [(user_id, "authenticator_failed")]
+
+
+def test_passkey_authenticator_failure_rejects_reused_challenge(monkeypatch) -> None:
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    import app.routers.auth as auth_router
+
+    user_id = uuid4()
+    challenge = SimpleNamespace(
+        type="authentication",
+        user_id=user_id,
+        created_at=datetime.now(timezone.utc),
+        used_at=datetime.now(timezone.utc),
+    )
+    db = MagicMock()
+    db.get.return_value = SimpleNamespace(id=user_id)
+    db.scalar.return_value = challenge
+    record_attempt = MagicMock()
+    monkeypatch.setattr(auth_router, "_record_failed_passkey_attempt", record_attempt)
+
+    def override_db():
+        yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+    response = TestClient(app).post(
+        "/auth/passkey/login/failure",
+        json={"user_id": str(user_id), "challenge": "used-challenge"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error_code"] == "CHALLENGE_ALREADY_USED"
+    record_attempt.assert_not_called()
 
 
 def test_http_errors_use_the_shared_response_shape() -> None:

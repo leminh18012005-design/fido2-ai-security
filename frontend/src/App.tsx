@@ -13,11 +13,11 @@ type RiskResult = {
   success: boolean
   authentication: 'verified'
   score: number
-  risk_level: 'LOW' | 'MEDIUM' | 'HIGH'
+  risk_level: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
   action: 'ALLOW' | 'STEP_UP' | 'BLOCK'
-  engine?: 'HYBRID RULE + AI'
+  engine?: string
   explanation?: string
-  risk_v2?: { score: number; score_max?: number; level: string; decision: string; recommended_action?: string; effective_decision?: string; engine_mode?: string; decision_reason?: string; ai_status: string; ai_model?: string | null; ai_prompt_version?: string | null; ai_points: number; ai_suggested_points?: number; ai_score_enabled?: boolean; ai_max_points: number; config_version: string; evaluated_at?: string; category_scores: Record<string, { score: number; max_score?: number; max?: number; status?: string }>; factors: { rule_id: string; category: string; points: number; reason: string; triggered?: boolean; applied?: boolean; source?: string | null; confidence?: number | null; evidence_status?: string; suppressed_reason?: string | null }[]; evidence_coverage?: Record<string, string>; evidence_coverage_details?: Record<string, { code?: string; provider_code?: string }>; hard_block_reasons?: string[]; ai_reasoning?: string | null }
+  risk_v2?: { score: number; score_available?: boolean; score_max?: number; score_source?: string; level: string; decision: string; recommended_action?: string; effective_decision?: string; engine_mode?: string; decision_reason?: string; ai_status: string; ai_model?: string | null; ai_prompt_version?: string | null; ai_score_source?: string; ai_suggested_score?: number | null; ai_suggested_action?: string | null; ai_suggested_group_scores?: Record<string, number>; config_version: string; evaluated_at?: string; category_scores: Record<string, { score: number; max_score?: number; max?: number; status?: string }>; factors: { rule_id: string; category: string; points: number; reason: string; triggered?: boolean; applied?: boolean; source?: string | null; confidence?: number | null; evidence_status?: string; suppressed_reason?: string | null }[]; evidence_coverage?: Record<string, string>; evidence_coverage_details?: Record<string, { code?: string; provider_code?: string }>; hard_block_reasons?: string[]; ai_reasoning?: string | null }
   session_id?: string
   access_token?: string
   step_up_required?: boolean
@@ -28,15 +28,24 @@ type RiskResult = {
   requires_password_setup?: boolean
 }
 
+type FailedLoginRiskResult = {
+  score: number
+  score_available: boolean
+  score_max: number
+  explanation?: string
+  factors: { rule_id: string; points: number; reason: string }[]
+  failed_attempts_window: number
+}
+
 function localizedRiskFactorReason(ruleId: string, reason: string): string {
   if (i18n.language !== 'vi') return reason
   const descriptions: Record<string, string> = {
     AUTH_001: 'Xác minh Passkey thành công.', AUTH_002: 'Chữ ký FIDO không hợp lệ; chặn đăng nhập.', AUTH_003: 'Thử thách FIDO hết hạn; chặn đăng nhập.', AUTH_004: 'Phát hiện phát lại thử thách; chặn đăng nhập.', AUTH_005: 'Không tìm thấy Passkey; chặn đăng nhập.', AUTH_006: 'Passkey đã bị thu hồi; chặn đăng nhập.', AUTH_007: 'Tài khoản bị khóa hoặc vô hiệu hóa.', HR_IP_BLACKLIST_NEW_LOCATION: 'IP trong danh sách đen kết hợp với vị trí mới; chặn ngay.',
-    DEVICE_001: 'Thiết bị đã có lịch sử trong tài khoản.', DEVICE_002: 'Thiết bị chưa có trong lịch sử tài khoản.', DEVICE_003: 'Dấu hiệu thiết bị thay đổi nhẹ.', DEVICE_004: 'Trình duyệt hoặc hệ điều hành chưa quen thuộc.', DEVICE_005: 'Thiết bị có lịch sử lạm dụng đã xác nhận.', DEVICE_006: 'Luật danh sách chặn thiết bị cũ đã ngừng dùng trong V4.', DEVICE_007: 'Phát hiện dấu hiệu bot hoặc tự động hóa.',
-    NETWORK_001: 'Địa chỉ mạng từng được ghi nhận.', NETWORK_002: 'Địa chỉ mạng mới so với lịch sử thiết bị.', NETWORK_003: 'Nhà cung cấp tích hợp báo VPN hoặc proxy.', NETWORK_004: 'Nhà cung cấp tích hợp báo uy tín IP thấp.', NETWORK_005: 'Nguồn tình báo xác nhận IP nguy hiểm.', NETWORK_006: 'Tốc độ đăng nhập thất bại từ IP cao.', NETWORK_007: 'IP nằm trong danh sách đen.',
+    DEVICE_001: 'Thiết bị đã có lịch sử trong tài khoản.', DEVICE_002: 'Thiết bị chưa có trong lịch sử tài khoản.', DEVICE_003: 'Dấu hiệu thiết bị thay đổi nhẹ.', DEVICE_004: 'Trình duyệt hoặc hệ điều hành chưa quen thuộc.', DEVICE_005: 'Thiết bị có lịch sử lạm dụng đã xác nhận.', DEVICE_006: 'Luật danh sách chặn thiết bị cũ đã ngừng dùng trong V4.', DEVICE_007: 'Dấu hiệu tự động hóa từ User-Agent; tín hiệu này có thể bị giả mạo.',
+    NETWORK_001: 'Địa chỉ mạng từng được ghi nhận.', NETWORK_002: 'Địa chỉ mạng mới so với lịch sử thiết bị.', NETWORK_003: 'Nhà cung cấp tích hợp báo VPN hoặc proxy.', NETWORK_004: 'Nhà cung cấp tích hợp báo uy tín IP thấp.', NETWORK_005: 'Nguồn tình báo xác nhận IP nguy hiểm.', NETWORK_006: 'Tốc độ đăng nhập thất bại từ IP cao.', NETWORK_007: 'IP nằm trong danh sách đen; chặn cứng.', NETWORK_008: 'Nhiều tài khoản đã thử đăng nhập từ cùng IP trong cửa sổ thời gian.',
     LOCATION_001: 'Vị trí đã từng được ghi nhận.', LOCATION_002: 'Dữ liệu đã xác minh cho thấy vị trí mới.', LOCATION_003: 'Dữ liệu đã xác minh cho thấy quốc gia mới.', LOCATION_004: 'Lịch sử và thời gian xác minh di chuyển bất khả thi.',
-    BEHAVIOR_001: 'Hành vi đăng nhập bình thường.', BEHAVIOR_002: 'Tần suất đăng nhập khác thường.', BEHAVIOR_003: 'Có ít nhất 3 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_004: 'Có ít nhất 3 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_005: 'Có ít nhất 3 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_007: 'Nhiều tài khoản đã thử đăng nhập từ cùng IP.', ACCOUNT_001: 'Tín hiệu rò rỉ thông tin xác thực (chỉ tham khảo).', ACCOUNT_002: 'Tài khoản vừa khôi phục trong 24 giờ qua.',
-    SESSION_001: 'Ngữ cảnh phiên bình thường.', SESSION_002: 'Ngữ cảnh phiên khác thường.', SESSION_003: 'Luật phát lại phiên cũ đã chuyển khỏi Risk Engine V4.', SESSION_004: 'Luật sửa đổi phiên cũ đã chuyển khỏi Risk Engine V4.', AI_ANOMALY: reason,
+    BEHAVIOR_001: 'Hành vi đăng nhập bình thường.', BEHAVIOR_002: 'Tần suất đăng nhập khác thường.', BEHAVIOR_003: 'Có ít nhất 3 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_004: 'Có ít nhất 3 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_005: 'Có ít nhất 3 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_007: 'Nhiều tài khoản có lần đăng nhập thất bại gần đây từ cùng IP; chỉ chấm một lần, không cộng trùng với NETWORK_008.', ACCOUNT_001: 'Tín hiệu rò rỉ thông tin xác thực (chỉ tham khảo).', ACCOUNT_002: 'Tài khoản vừa khôi phục trong 24 giờ qua.',
+    SESSION_001: 'Ngữ cảnh phiên bình thường.', SESSION_002: 'Ngữ cảnh phiên khác thường.', SESSION_003: 'Luật phát lại phiên cũ đã chuyển khỏi Risk Engine V4.', SESSION_004: 'Luật sửa đổi phiên cũ đã chuyển khỏi Risk Engine V4.', AI_ANOMALY: 'Gemini chỉ giải thích kết quả đã lưu; không cộng điểm và không đổi quyết định.',
   }
   return descriptions[ruleId] ?? reason
 }
@@ -48,8 +57,8 @@ function readLoginRiskData(): RiskResult | null {
     const value: unknown = JSON.parse(raw)
     if (!value || typeof value !== 'object') return null
     const risk = value as Partial<RiskResult>
-    if (typeof risk.score !== 'number' || !Number.isFinite(risk.score) || risk.score < 0 || risk.score > 95) return null
-    if (!['LOW', 'MEDIUM', 'HIGH'].includes(String(risk.risk_level))) return null
+    if (typeof risk.score !== 'number' || !Number.isFinite(risk.score) || risk.score < 0 || risk.score > 100) return null
+    if (!['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes(String(risk.risk_level))) return null
     if (!['ALLOW', 'STEP_UP', 'BLOCK'].includes(String(risk.action))) return null
     return risk as RiskResult
   } catch { return null }
@@ -69,27 +78,28 @@ function HeaderRiskBadge({ riskData }: { riskData: RiskResult | null }) {
   }, [open])
   if (!riskData) return null
   const level = riskData.risk_level.toLowerCase()
-  const scoreMax = riskData.risk_v2?.score_max ?? 95
+  const scoreMax = riskData.risk_v2?.score_max ?? 100
+  const scoreAvailable = riskData.risk_v2?.score_available === true
   const score = Math.round(Math.min(scoreMax, Math.max(0, riskData.score)))
   const levelLabel = t(`pages.riskLevel_${level}`)
   const action = riskData.action === 'ALLOW' ? t('pages.riskActionAllowed') : riskData.action === 'STEP_UP' ? t('pages.riskActionStepUp') : t('pages.riskActionBlocked')
   return <div className="header-risk-wrap" ref={rootRef}>
     <button type="button" className={`header-risk-badge ${level}`} aria-haspopup="dialog" aria-expanded={open} aria-controls="header-risk-popover" onClick={() => setOpen(value => !value)}>
-      <ShieldCheck size={14} aria-hidden="true" /><span>{t('pages.riskBadge')} · {levelLabel}</span><strong>{score}</strong>
+      <ShieldCheck size={14} aria-hidden="true" /><span>{t('pages.riskBadge')} · {levelLabel}</span><strong>{scoreAvailable ? score : '—'}</strong>
     </button>
     {open && <section className={`header-risk-popover risk-panel ${level}`} id="header-risk-popover" role="dialog" aria-label={t('pages.loginRiskAssessment')}>
       <div className="risk-topline"><span>{t('pages.loginRiskAssessment')}</span><span className="risk-level">{levelLabel}</span></div>
-      <div className="risk-score-row"><div><b>{score}</b><span>{t('pages.riskScoreOutOf100')}</span></div><span>{levelLabel}</span></div>
-      <div className="risk-meter" role="meter" aria-label={t('pages.riskMeterLabel')} aria-valuemin={0} aria-valuemax={scoreMax} aria-valuenow={score}><span style={{ width: `${Math.min(100, score / scoreMax * 100)}%` }} /></div>
+      <div className="risk-score-row"><div><b>{scoreAvailable ? score : t('pages.securityAIScoreUnavailable')}</b>{scoreAvailable && <span>{t('pages.riskScoreOutOf100')}</span>}</div><span>{levelLabel}</span></div>
+      {scoreAvailable && <div className="risk-meter" role="meter" aria-label={t('pages.riskMeterLabel')} aria-valuemin={0} aria-valuemax={scoreMax} aria-valuenow={score}><span style={{ width: `${Math.min(100, score / scoreMax * 100)}%` }} /></div>}
       <p><strong>{t('pages.riskActionLabel')}:</strong> {action}</p>
       {riskData.explanation && <p>{riskData.explanation}</p>}
       <p className="header-risk-engine">{riskData.engine ?? 'GEMINI AI'}</p>
       {riskData.risk_v2 && <section className="risk-v2-breakdown" aria-label={t('pages.riskV2Breakdown')}>
         <h3>{t('pages.riskV2Breakdown')}</h3>
-        <div className="risk-v2-ai-row"><span>{t('pages.riskV2AiStatus')}</span><strong>{t(`pages.riskAiStatus_${riskData.risk_v2.ai_status}`)}</strong><span>{t('pages.riskV2AiPoints')}</span><strong>0 {t('pages.securityPoints')} · {t('pages.riskV2AdvisoryOnly')}</strong></div>
+        <div className="risk-v2-ai-row"><span>{t('pages.securityRiskScore')}</span><strong>{scoreAvailable ? `${score}/100` : t('pages.securityAIScoreUnavailable')}</strong><span>{t('pages.riskV2AiStatus')}</span><strong>{t(`pages.riskAiStatus_${riskData.risk_v2.ai_status}`)}</strong></div>
         {(riskData.risk_v2.ai_model || riskData.risk_v2.ai_prompt_version) && <p className="risk-v2-version">{t('pages.riskV2AiModel')}: {riskData.risk_v2.ai_model ?? '—'} · {t('pages.riskV2AiPrompt')}: {riskData.risk_v2.ai_prompt_version ?? '—'}</p>}
         <p className="risk-v2-version">{t('pages.riskV2Mode')}: {riskData.risk_v2.engine_mode ?? '—'} · {t('pages.riskV2RecommendedAction')}: {riskData.risk_v2.recommended_action ?? riskData.risk_v2.decision} · {t('pages.riskV2EffectiveAction')}: {riskData.risk_v2.effective_decision ?? riskData.risk_v2.decision}</p>
-        <div className="risk-v2-category-list">{Object.entries(riskData.risk_v2.category_scores).filter(([category]) => ['DEVICE', 'NETWORK', 'LOCATION', 'BEHAVIOR', 'ACCOUNT'].includes(category.toUpperCase())).map(([category, value]) => { const detail = riskData.risk_v2?.evidence_coverage_details?.[category.toUpperCase()]; return <div key={category}><span>{t(`pages.riskCategory_${category.toUpperCase()}`)} · {t(`pages.riskCoverage_${value.status ?? 'UNKNOWN'}`)}</span><strong>{value.score}/{value.max_score ?? value.max ?? 0}</strong>{detail?.code && <small>{t(`pages.riskCoverageDetail_${detail.code}`, { defaultValue: detail.code })}{detail.provider_code ? ` · ${t(`pages.riskCoverageDetail_${detail.provider_code}`, { defaultValue: detail.provider_code })}` : ''}</small>}</div> })}</div>
+        {scoreAvailable && <div className="risk-v2-category-list">{Object.entries(riskData.risk_v2.category_scores).filter(([category]) => ['DEVICE', 'NETWORK', 'LOCATION', 'BEHAVIOR', 'ACCOUNT'].includes(category.toUpperCase())).map(([category, value]) => { const detail = riskData.risk_v2?.evidence_coverage_details?.[category.toUpperCase()]; return <div key={category}><span>{t(`pages.riskCategory_${category.toUpperCase()}`)} · {t(`pages.riskCoverage_${value.status ?? 'UNKNOWN'}`)}</span><strong>{value.score}/{value.max_score ?? value.max ?? 0}</strong>{detail?.code && <small>{t(`pages.riskCoverageDetail_${detail.code}`, { defaultValue: detail.code })}{detail.provider_code ? ` · ${t(`pages.riskCoverageDetail_${detail.provider_code}`, { defaultValue: detail.provider_code })}` : ''}</small>}</div> })}</div>}
         <div className="risk-v2-factors"><h4>{t('pages.riskV2TriggeredRules')}</h4>{riskData.risk_v2.factors.filter((factor) => factor.triggered !== false).length ? riskData.risk_v2.factors.filter((factor) => factor.triggered !== false).map((factor) => <div key={factor.rule_id}><strong>{factor.rule_id} · +{factor.points}</strong><span>{localizedRiskFactorReason(factor.rule_id, factor.reason)}{factor.suppressed_reason ? ` · ${t('pages.riskV2NotAdded')}: ${factor.suppressed_reason}` : ''}{factor.source ? ` · ${factor.source}` : ''}</span></div>) : <p>{t('pages.riskV2NoRules')}</p>}</div>
         {!!riskData.risk_v2.hard_block_reasons?.length && <p className="risk-v2-hard-block">{t('pages.riskV2HardBlock')}: {riskData.risk_v2.hard_block_reasons.join('; ')}</p>}
         <p className="risk-v2-version">{t('pages.riskV2Version')}: {riskData.risk_v2.config_version}{riskData.risk_v2.evaluated_at ? ` · ${new Date(riskData.risk_v2.evaluated_at).toLocaleString()}` : ''}</p>
@@ -132,10 +142,10 @@ export function AnalyticsCharts({ title, data, demo, loading, error, onRetry }: 
 
 type RiskChatContext = {
   score: number
-  risk_level: 'LOW' | 'MEDIUM' | 'HIGH'
+  risk_level: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
   action: 'ALLOW' | 'STEP_UP' | 'BLOCK'
   explanation: string
-  engine: 'HYBRID RULE + AI'
+  engine: 'GEMINI AI'
 }
 
 function toRiskChatContext(result: RiskChatContext | (Pick<RiskResult, 'score' | 'risk_level' | 'action'> & Partial<Pick<RiskResult, 'explanation' | 'message' | 'engine'>>)): RiskChatContext {
@@ -144,7 +154,7 @@ function toRiskChatContext(result: RiskChatContext | (Pick<RiskResult, 'score' |
     risk_level: result.risk_level,
     action: result.action,
     explanation: result.explanation ?? ('message' in result ? result.message : undefined) ?? 'Risk assessment completed.',
-    engine: 'HYBRID RULE + AI',
+    engine: 'GEMINI AI',
   }
 }
 
@@ -169,6 +179,12 @@ function localizeRuntimeMessage(value: string): string {
 
 function errorMessage(error: unknown): string {
   const messages: Record<string, string> = {
+    INVALID_SIGNATURE: i18n.t('pages.passkeyErrorInvalidSignature'),
+    INVALID_CHALLENGE: i18n.t('pages.passkeyErrorInvalidChallenge'),
+    CHALLENGE_ALREADY_USED: i18n.t('pages.passkeyErrorChallengeUsed'),
+    CHALLENGE_EXPIRED: i18n.t('pages.passkeyErrorChallengeExpired'),
+    CREDENTIAL_REVOKED_OR_UNKNOWN: i18n.t('pages.passkeyErrorCredential'),
+    INVALID_CREDENTIAL: i18n.t('pages.passkeyErrorCredential'),
     CURRENT_PASSWORD_INVALID: i18n.t('pages.passwordCurrentInvalid'),
     NEW_PASSWORD_MUST_DIFFER: i18n.t('pages.passwordSame'),
     ACCOUNT_SCHEMA_REQUIRED: 'Cơ sở dữ liệu chưa có cấu trúc tài khoản cần thiết.',
@@ -387,6 +403,8 @@ function Application() {
   const [recoveryCode, setRecoveryCode] = useState('')
   const [stepUpId, setStepUpId] = useState('')
   const [result, setResult] = useState<RiskResult | null>(null)
+  const [failedLoginRisk, setFailedLoginRisk] = useState<FailedLoginRiskResult | null>(null)
+  const [passkeyGateFailure, setPasskeyGateFailure] = useState('')
   const [chatContext, setChatContext] = useState<RiskChatContext | null>(null)
   const [loginRiskDetailsOpen, setLoginRiskDetailsOpen] = useState(false)
   const [message, setMessage] = useState(localizeRuntimeMessage('Ready when you are.'))
@@ -549,12 +567,20 @@ function Application() {
     setBusy(true)
     setMessage(localizeRuntimeMessage('Preparing passkey authentication...'))
     setResult(null)
+    setFailedLoginRisk(null)
+    setPasskeyGateFailure('')
     setChatContext(null)
     setLoginRiskDetailsOpen(false)
+    let browserChallenge: string | null = null
+    let awaitingAuthenticator = false
     try {
       const options = await api.post('/auth/passkey/login/options', { username })
+      if (typeof options.data.challenge !== 'string') throw new Error('Passkey challenge is missing.')
+      browserChallenge = options.data.challenge
       setMessage(localizeRuntimeMessage('Waiting for your authenticator...'))
+      awaitingAuthenticator = true
       const credential = await startAuthentication({ optionsJSON: options.data })
+      awaitingAuthenticator = false
       setMessage(localizeRuntimeMessage('Verifying FIDO2 response and evaluating risk...'))
       const response = await api.post<RiskResult>('/auth/passkey/login/verify', { username, credential })
       sessionStorage.setItem('login_risk_data', JSON.stringify(response.data))
@@ -572,7 +598,41 @@ function Application() {
       }
       if (response.data.step_up_challenge_id) setStepUpId(response.data.step_up_challenge_id)
     } catch (error) {
-      setMessage(errorMessage(error))
+      let failureRecordError: unknown = null
+      if (browserChallenge && awaitingAuthenticator) {
+        try {
+          const failureResponse = await api.post<{ risk_v2?: Omit<FailedLoginRiskResult, 'failed_attempts_window'>; failed_attempts_window?: number }>(
+            '/auth/passkey/login/failure',
+            { username, challenge: browserChallenge },
+          )
+          if (failureResponse.data.risk_v2) {
+            setFailedLoginRisk({
+              ...failureResponse.data.risk_v2,
+              failed_attempts_window: failureResponse.data.failed_attempts_window ?? 0,
+            })
+          }
+        } catch (recordError) {
+          failureRecordError = recordError
+        }
+      }
+      const recordErrorMessage = failureRecordError
+        ? i18n.language.startsWith('vi')
+          ? ` Không thể lưu lần thử Passkey: ${errorMessage(failureRecordError)}`
+          : ` Could not record the Passkey attempt: ${errorMessage(failureRecordError)}`
+        : ''
+      setMessage(`${errorMessage(error)}${recordErrorMessage}`)
+      const errorCode = axios.isAxiosError(error) ? error.response?.data?.error_code : undefined
+      const passkeyFailureKeys: Record<string, string> = {
+        INVALID_SIGNATURE: 'pages.passkeyErrorInvalidSignature',
+        INVALID_CHALLENGE: 'pages.passkeyErrorInvalidChallenge',
+        CHALLENGE_ALREADY_USED: 'pages.passkeyErrorChallengeUsed',
+        CHALLENGE_EXPIRED: 'pages.passkeyErrorChallengeExpired',
+        CREDENTIAL_REVOKED_OR_UNKNOWN: 'pages.passkeyErrorCredential',
+        INVALID_CREDENTIAL: 'pages.passkeyErrorCredential',
+      }
+      if (typeof errorCode === 'string' && passkeyFailureKeys[errorCode]) {
+        setPasskeyGateFailure(t(passkeyFailureKeys[errorCode]))
+      }
     } finally {
       setBusy(false)
     }
@@ -603,7 +663,7 @@ function Application() {
           risk_level: data.risk_level,
           action: data.action,
           explanation: data.explanation,
-          engine: data.engine ?? 'HYBRID RULE + AI',
+          engine: data.engine ?? 'GEMINI AI',
           risk_v2: data.risk_v2
         }))
       }
@@ -732,6 +792,18 @@ function Application() {
             </form>
             {googleAvailable && <button className="recovery-link" type="button" onClick={() => { window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/start` }}>{t('pages.google')}</button>}
             <div className="status-line" role="status"><span className={busy ? 'status-indicator busy' : 'status-indicator'} />{message}</div>
+            {passkeyGateFailure && <section className="risk-panel high login-risk-panel" role="alert">
+              <div className="risk-topline"><span>{t('pages.securityGateBlocked')}</span><span className="risk-level">{t('pages.riskDecision_BLOCK')}</span></div>
+              <p>{passkeyGateFailure}</p>
+              <p>{t('pages.aiNotRunPasskeyFailed')}</p>
+            </section>}
+            {failedLoginRisk && <section className="risk-panel high login-risk-panel" role="status">
+              <div className="risk-topline"><span>{t('ui.riskAssessment')}</span><span className="risk-level">{t('pages.riskDecision_BLOCK')}</span></div>
+              <div className="risk-score-row"><strong>{failedLoginRisk.score_available ? <>{failedLoginRisk.score}<small>/{failedLoginRisk.score_max}</small></> : t('pages.securityAIScoreUnavailable')}</strong><div><span>{t('pages.securityObservedSignals')}</span><b>{i18n.language.startsWith('vi') ? `Lần đăng nhập lỗi: ${failedLoginRisk.failed_attempts_window}` : `Failed login attempts: ${failedLoginRisk.failed_attempts_window}`}</b></div></div>
+              {failedLoginRisk.score_available && <div className="risk-meter"><span style={{ width: `${Math.min(100, failedLoginRisk.score / failedLoginRisk.score_max * 100)}%` }} /></div>}
+              <p>{failedLoginRisk.explanation}</p>
+              {failedLoginRisk.factors.filter((factor) => factor.points > 0).map((factor) => <p key={factor.rule_id}>{localizedRiskFactorReason(factor.rule_id, factor.reason)} · +{factor.points}</p>)}
+            </section>}
             {userId && <div className="account-note">{t('ui.accountId')} <code>{userId}</code></div>}
             {recoveryCode && <div className="recovery-code-note"><b>{t('pages.saveRecovery')}</b><code>{recoveryCode}</code><small>{t('pages.hashOnly')}</small><button type="button" className="recovery-link" onClick={() => setRecoveryCode('')}>{t('pages.savedHide')}</button></div>}
             {mode === 'login' && <button className="recovery-link" type="button" onClick={() => navigate('/recovery')}>{t('pages.recover')}</button>}
@@ -748,15 +820,16 @@ function Application() {
               }
             }}>
               <div className="risk-topline"><span>{t('ui.riskAssessment')}</span><span className="risk-level">{t(`pages.riskLevel_${result.risk_level.toLowerCase()}`)}</span></div>
-              <div className="risk-score-row"><strong>{Math.round(result.score)}<small>/{result.risk_v2?.score_max ?? 95}</small></strong><div><span>{t('ui.decision')}</span><b>{t(`pages.riskDecision_${result.action}`)}</b></div></div>
-              <div className="risk-meter"><span style={{ width: `${Math.min(100, result.score / (result.risk_v2?.score_max ?? 95) * 100)}%` }} /></div><p>{result.engine ?? 'HYBRID RULE + AI'} · {result.explanation ?? result.message}</p>
+              <div className="risk-score-row"><strong>{result.risk_v2?.score_available === true ? <>{Math.round(result.score)}<small>/{result.risk_v2?.score_max ?? 100}</small></> : t('pages.securityAIScoreUnavailable')}</strong><div><span>{t('pages.riskV2EffectiveAction')}</span><b>{t(`pages.riskDecision_${result.action}`)}</b></div></div>
+              {result.risk_v2?.score_available === true && <div className="risk-meter"><span style={{ width: `${Math.min(100, result.score / (result.risk_v2?.score_max ?? 100) * 100)}%` }} /></div>}<p>{result.engine ?? 'RISK ENGINE V4.1'} · {result.explanation ?? result.message}</p>
+              {result.risk_v2 && <p className="risk-v2-version">{t('pages.riskV2RecommendedAction')}: {t(`pages.riskDecision_${String(result.risk_v2.recommended_action ?? result.risk_v2.decision).toUpperCase()}`)} · {t('pages.riskV2Mode')}: {result.risk_v2.engine_mode ?? 'OBSERVE'}</p>}
               {result.action === 'STEP_UP' && result.step_up_challenge_id && result.step_up_options && <div className="otp-box"><b>{t('ui.secondPasskey')}</b><p>{t('ui.completePasskey')}</p><button className="primary-button compact" onClick={() => void verifyPasskeyStepUp()} disabled={busy}>{busy ? t('ui.verifying') : t('ui.verifyWithPasskey')}</button></div>}
               {(result.session_id || activeSession) && <div className="session-note"><span className="session-dot" /> {t('ui.sessionActive')} · {(result.session_id ?? activeSession).slice(0, 8)}…</div>}
               <span className="risk-click-hint">{loginRiskDetailsOpen ? t('ui.clickHide') : t('ui.clickDetails')} ↘</span>
               {loginRiskDetailsOpen && <div className="login-risk-details">
                 <div className="assessment-stats">
-                  <div><span>{t('ui.riskEngineScore')}</span><strong>{Math.round(result.score)} / {result.risk_v2?.score_max ?? 95}</strong></div>
-                  {result.risk_v2 && <div><span>{t('ui.geminiContribution')}</span><strong>0 {t('pages.securityPoints')} · {t('pages.riskV2AdvisoryOnly')}</strong></div>}
+                  <div><span>{t('ui.riskEngineScore')}</span><strong>{Math.round(result.score)} / {result.risk_v2?.score_max ?? 100}</strong></div>
+                  {result.risk_v2 && <div><span>{t('pages.securityRiskScore')}</span><strong>{result.risk_v2.score_available === true ? `${result.score}/${result.risk_v2.score_max ?? 100}` : t('pages.securityAIScoreUnavailable')}</strong></div>}
                   <div><span>{t('ui.riskLevel')}</span><strong>{t(`pages.riskLevel_${result.risk_level.toLowerCase()}`)}</strong></div>
                   <div><span>{t('ui.decision')}</span><strong>{t(`pages.riskDecision_${result.action}`)}</strong></div>
                   <div><span>{t('ui.riskEngine')}</span><strong>{result.engine ?? riskEngine}</strong></div>
@@ -901,32 +974,27 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
             <div className="metric-card"><span>{t('pages.riskAssessmentCount')}</span><strong>{securityOverview.risk_assessment_count}</strong></div>
           </div>
           <section className="data-card user-risk-engine-card">
-            <div className="user-risk-engine-heading"><div><div className="data-card-heading">{t('pages.securityRiskEngineTitle')}</div><p>{t('pages.securityRiskEngineCopy')}</p></div><span className="risk-engine-version-badge">{securityMethodology?.risk_engine_v2_config?.version ?? 'risk-v4.0.0'}</span></div>
+            <div className="user-risk-engine-heading"><div><div className="data-card-heading">{t('pages.securityRiskEngineTitle')}</div><p>{t('pages.securityRiskEngineCopy')}</p></div><span className="risk-engine-version-badge">{securityMethodology?.risk_engine_v2_config?.version ?? 'risk-v4.1.0'}</span></div>
             {(() => {
               const assessment = securityOverview.recent_risk_assessments?.find((item: Record<string, any>) => item.risk_v2)
               const v2 = assessment?.risk_v2
-              const location = v2?.location_evidence ?? {}
-              const score = typeof assessment?.score === 'number' ? Math.round(assessment.score) : null
-              const scoreMax = Number(v2?.score_max ?? 95)
+              const scoreAvailable = v2?.score_available === true
+              const score = scoreAvailable && typeof assessment?.score === 'number' ? Math.round(assessment.score) : null
+              const scoreMax = Number(v2?.score_max ?? 100)
               const thresholds = securityMethodology?.risk_engine_v2_config?.thresholds ?? { allow_max: 29, step_up_max: 64, block_min: 65 }
-              const caps = securityMethodology?.risk_engine_v2_config?.category_caps ?? { AUTHENTICATION: 0, DEVICE: 20, NETWORK: 25, LOCATION: 15, BEHAVIOR: 25, ACCOUNT: 10, SESSION: 0, AI_ANOMALY: 0 }
+              const caps = securityMethodology?.risk_engine_v2_config?.category_caps ?? { AUTHENTICATION: 0, DEVICE: 20, NETWORK: 25, LOCATION: 15, BEHAVIOR: 25, ACCOUNT: 15, SESSION: 0, AI_ANOMALY: 0 }
               return <>
                 {assessment && score !== null ? <div className="user-risk-latest">
                   <div className={`user-risk-score-panel risk-${String(assessment.level ?? 'low').toLowerCase()}`}><span>{t('pages.securityLatestScore')}</span><strong>{score}<small> / {scoreMax}</small></strong><div className="user-risk-meter"><span style={{ width: `${Math.max(0, Math.min(100, score / scoreMax * 100))}%` }} /></div><b>{t(`pages.riskLevel_${String(assessment.level ?? 'low').toLowerCase()}`)} · {t(`pages.riskDecision_${String(assessment.decision ?? 'ALLOW').toUpperCase()}`)}</b><small>{new Intl.DateTimeFormat(i18n.resolvedLanguage?.startsWith('vi') ? 'vi-VN' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(assessment.created_at))}</small></div>
                   <div className="user-risk-detail">
                     <>
-                      <section className="user-location-risk" aria-label={t('pages.locationRiskTitle')}>
-                        <div><strong>{t('pages.locationRiskTitle')}</strong><b>{t(`pages.locationState_${String(location.state ?? 'UNKNOWN')}`)} · {Number(location.score ?? 0)}/15</b></div>
-                        <p>{location.display_label || t('pages.locationNoLabel')}</p>
-                        <small>{t(`pages.locationRule_${String(location.rule_id ?? 'LOCATION_UNKNOWN')}`)}</small>
-                        {location.evidence_status !== 'AVAILABLE' && <small className="location-warning">{t('pages.locationCoverageWarning')}</small>}
-                        <small>{t('pages.locationBaselineStatus')}: {t(`pages.locationBaseline_${String(location.baseline_update_status ?? 'NOT_UPDATED')}`, { defaultValue: String(location.baseline_update_status ?? 'NOT_UPDATED') })}</small>
-                      </section>
-                      <div className="risk-v2-ai-row"><span>{t('pages.securityGeminiContribution')}</span><strong>0 {t('pages.securityPoints')} · {t('pages.riskV2AdvisoryOnly')}</strong><span>{t('pages.riskV2AiStatus')}</span><strong>{t(`pages.riskAiStatus_${v2.ai_status}`)}</strong></div>
-                      {(v2.ai_model || v2.ai_prompt_version) && <p>{t('pages.riskV2AiModel')}: {v2.ai_model ?? '—'} · {t('pages.riskV2AiPrompt')}: {v2.ai_prompt_version ?? '—'}</p>}
+                      <div className="risk-v2-ai-row"><span>{t('pages.securityRiskScore')}</span><strong>{scoreAvailable ? `${score}/${scoreMax}` : t('pages.securityAIScoreUnavailable')}</strong><span>{t('pages.riskV2AiStatus')}</span><strong>{t(`pages.riskAiStatus_${v2.ai_status}`)}</strong></div>
                       <p>{t('pages.riskV2Mode')}: {v2.engine_mode ?? '—'} · {t('pages.riskV2RecommendedAction')}: {t(`pages.riskDecision_${String(v2.recommended_action ?? v2.decision).toUpperCase()}`)} · {t('pages.riskV2EffectiveAction')}: {t(`pages.riskDecision_${String(v2.effective_decision ?? v2.decision).toUpperCase()}`)}</p>
-                      <div className="security-risk-categories">{Object.entries(v2.category_scores ?? {}).filter(([category]) => ['DEVICE', 'NETWORK', 'LOCATION', 'BEHAVIOR', 'ACCOUNT'].includes(category.toUpperCase())).map(([category, raw]: [string, any]) => { const detail = v2.evidence_coverage_details?.[category.toUpperCase()]; return <div key={category}><span>{t(`pages.riskCategory_${category.toUpperCase()}`)} · {t(`pages.riskCoverage_${raw.status ?? 'UNKNOWN'}`)}</span><b>{raw.score}/{raw.max_score ?? raw.max ?? caps[category.toUpperCase()] ?? 0}</b>{detail?.code && <small>{t(`pages.riskCoverageDetail_${detail.code}`, { defaultValue: detail.code })}{detail.provider_code ? ` · ${t(`pages.riskCoverageDetail_${detail.provider_code}`, { defaultValue: detail.provider_code })}` : ''}</small>}</div> })}</div>
-                      {v2.ai_anomaly_detected !== null && v2.ai_anomaly_detected !== undefined && <p className="security-ai-reasoning"><strong>{t('pages.securityGeminiStructured')} · {t('pages.securityGeminiAnomaly')}:</strong> {v2.ai_anomaly_detected ? t('pages.securitySignalYes') : t('pages.securitySignalNo')} · {v2.ai_severity ?? '—'} · 0 {t('pages.securityPoints')} · {t('pages.riskV2AdvisoryOnly')}{v2.ai_supporting_evidence_ids?.length ? ` · ${t('pages.securityGeminiEvidence')}: ${v2.ai_supporting_evidence_ids.join(', ')}` : ''}</p>}{v2.ai_reasoning && <p className="security-ai-reasoning"><strong>{t('pages.securityGeminiExplanation')}:</strong> {v2.ai_reasoning}</p>}
+                      {scoreAvailable && <div className="security-risk-categories">{Object.entries(v2.category_scores ?? {}).filter(([category]) => ['DEVICE', 'NETWORK', 'LOCATION', 'BEHAVIOR', 'ACCOUNT'].includes(category.toUpperCase())).map(([category, raw]: [string, any]) => { const detail = v2.evidence_coverage_details?.[category.toUpperCase()]; return <div key={category}><span>{t(`pages.riskCategory_${category.toUpperCase()}`)} · {t(`pages.riskCoverage_${raw.status ?? 'UNKNOWN'}`)}</span><b>{raw.score}/{raw.max_score ?? raw.max ?? caps[category.toUpperCase()] ?? 0}</b>{detail?.code && <small>{t(`pages.riskCoverageDetail_${detail.code}`, { defaultValue: detail.code })}{detail.provider_code ? ` · ${t(`pages.riskCoverageDetail_${detail.provider_code}`, { defaultValue: detail.provider_code })}` : ''}</small>}</div> })}</div>}
+                      <section className="security-ai-score">
+                        <small>{t(`pages.securityAIScoreSource_${String(v2.ai_score_source ?? 'GEMINI_AI')}`)} · {t('pages.riskV2AiStatus')}: {t(`pages.riskAiStatus_${String(v2.ai_status ?? 'UNAVAILABLE')}`)}</small>
+                        {v2.ai_reasoning && <p className="security-ai-reasoning">{v2.ai_reasoning}</p>}
+                      </section>
                       {!!Object.keys(v2.signals ?? {}).length && <div className="security-risk-observed"><h3>{t('pages.securityObservedSignals')}</h3><div>{Object.entries(v2.signals).map(([key, value]: [string, any]) => {
                         const labelKey = `pages.securitySignal_${key}`
                         let shown = String(value)
@@ -939,11 +1007,11 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
                       <p className="risk-v2-version">{t('pages.riskV2Version')}: {assessment.config_version}</p>
                     </>
                   </div>
-                </div> : <div className="security-risk-empty">{t('pages.securityNoAssessment')}</div>}
-                <div className="security-risk-method"><h3>{t('pages.securityScoringRules')}</h3><p>{t('pages.securityScoringRulesCopy')}</p><p><strong>{t('pages.securityHardBlockLabel')}:</strong> {t('pages.riskV2SecurityGateCopy')}</p><div className="security-risk-thresholds"><div><b>0–{thresholds.allow_max}</b><span>{t('pages.securityAllowBand')}</span></div><div><b>{Number(thresholds.allow_max) + 1}–{thresholds.step_up_max}</b><span>{t('pages.securityStepUpBand')}</span></div><div><b>{thresholds.block_min}–95</b><span>{t('pages.securityBlockBand')}</span></div></div><div className="security-risk-caps">{Object.entries(caps).filter(([category]) => ['DEVICE', 'NETWORK', 'LOCATION', 'BEHAVIOR', 'ACCOUNT'].includes(category.toUpperCase())).map(([category, cap]) => <div key={category}><span>{t(`pages.riskCategory_${category.toUpperCase()}`)}</span><b>{t('pages.securityUpTo')} {String(cap)}</b></div>)}</div></div>
+                </div> : assessment ? <div className="security-risk-empty">{t('pages.securityAIScoreUnavailable')} · {t(`pages.riskAiStatus_${String(v2?.ai_status ?? 'UNAVAILABLE')}`)} · {t(`pages.riskDecision_${String(v2?.effective_decision ?? 'BLOCK').toUpperCase()}`)}</div> : <div className="security-risk-empty">{t('pages.securityNoAssessment')}</div>}
+                <div className="security-risk-method"><h3>{t('pages.securityScoringRules')}</h3><p>{t('pages.securityScoringRulesCopy')}</p><p><strong>{t('pages.securityHardBlockLabel')}:</strong> {t('pages.riskV2SecurityGateCopy')}</p><div className="security-risk-thresholds"><div><b>0–{thresholds.allow_max}</b><span>{t('pages.securityAllowBand')}</span></div><div><b>{Number(thresholds.allow_max) + 1}–{thresholds.step_up_max}</b><span>{t('pages.securityStepUpBand')}</span></div><div><b>{thresholds.block_min}–{scoreMax}</b><span>{t('pages.securityBlockBand')}</span></div></div><div className="security-risk-caps">{Object.entries(caps).filter(([category]) => ['DEVICE', 'NETWORK', 'LOCATION', 'BEHAVIOR', 'ACCOUNT'].includes(category.toUpperCase())).map(([category, cap]) => <div key={category}><span>{t(`pages.riskCategory_${category.toUpperCase()}`)}</span><b>{t('pages.securityUpTo')} {String(cap)}</b></div>)}</div></div>
               </>
             })()}
-            {securityOverview.recent_risk_assessments?.filter((item: Record<string, any>) => item.risk_v2 && item.id !== securityOverview.recent_risk_assessments?.find((entry: Record<string, any>) => entry.risk_v2)?.id).length > 0 && <div className="security-risk-history"><h3>{t('pages.securityRecentAssessments')}</h3>{securityOverview.recent_risk_assessments.filter((item: Record<string, any>) => item.risk_v2 && item.id !== securityOverview.recent_risk_assessments?.find((entry: Record<string, any>) => entry.risk_v2)?.id).slice(0, 5).map((item: Record<string, any>) => <div key={String(item.id)}><span>{new Intl.DateTimeFormat(i18n.resolvedLanguage?.startsWith('vi') ? 'vi-VN' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.created_at))}</span><b>{Math.round(item.score)} / {item.risk_v2?.score_max ?? 95}</b><span>{t(`pages.riskLevel_${String(item.level).toLowerCase()}`)}</span><strong>{t(`pages.riskDecision_${String(item.decision).toUpperCase()}`)}</strong></div>)}</div>}
+            {securityOverview.recent_risk_assessments?.filter((item: Record<string, any>) => item.risk_v2 && item.id !== securityOverview.recent_risk_assessments?.find((entry: Record<string, any>) => entry.risk_v2)?.id).length > 0 && <div className="security-risk-history"><h3>{t('pages.securityRecentAssessments')}</h3>{securityOverview.recent_risk_assessments.filter((item: Record<string, any>) => item.risk_v2 && item.id !== securityOverview.recent_risk_assessments?.find((entry: Record<string, any>) => entry.risk_v2)?.id).slice(0, 5).map((item: Record<string, any>) => <div key={String(item.id)}><span>{new Intl.DateTimeFormat(i18n.resolvedLanguage?.startsWith('vi') ? 'vi-VN' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.created_at))}</span><b>{item.score_available ? `${Math.round(item.score)} / ${item.risk_v2?.score_max ?? 100}` : t('pages.securityAIScoreUnavailable')}</b><span>{t(`pages.riskLevel_${String(item.level).toLowerCase()}`)}</span><strong>{t(`pages.riskDecision_${String(item.decision).toUpperCase()}`)}</strong></div>)}</div>}
           </section>
           {securityOverview.devices.length === 0 ? <section className="data-card empty-state">{t('pages.noDevices')}</section> : <div className="security-device-grid">{securityOverview.devices.map((device: Record<string, any>) => {
             const latest = device.last_risk
@@ -951,10 +1019,10 @@ function UserConsole({ path, onNavigate, onSignOut, requiresPasswordSetup, onPas
             const dateLocale = i18n.resolvedLanguage?.startsWith('vi') ? 'vi-VN' : 'en-US'
             const lastSeen = device.last_seen_at ? new Intl.DateTimeFormat(dateLocale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(device.last_seen_at)) : '—'
             return <section className="data-card security-device-card" key={String(device.id)}>
-              <div className="security-device-heading"><div><h2>{device.name || t('pages.deviceFallback')}</h2><div className="security-device-badges"><span className={`security-state-badge lifecycle-${statusKey.replace('lifecycle_', '')}`}>{t(`pages.${statusKey}`)}</span>{latest && <span className={`security-state-badge risk-${String(latest.level).toLowerCase()}`}>{t(`pages.riskLevel_${String(latest.level).toLowerCase()}`)} · {latest.score}/{latest.score_max ?? 95}</span>}</div></div></div>
+              <div className="security-device-heading"><div><h2>{device.name || t('pages.deviceFallback')}</h2><div className="security-device-badges"><span className={`security-state-badge lifecycle-${statusKey.replace('lifecycle_', '')}`}>{t(`pages.${statusKey}`)}</span>{latest && <span className={`security-state-badge risk-${String(latest.level).toLowerCase()}`}>{t(`pages.riskLevel_${String(latest.level).toLowerCase()}`)} · {latest.score_available ? `${latest.score}/${latest.score_max ?? 100}` : t('pages.securityAIScoreUnavailable')}</span>}</div></div></div>
               {device.inactive && <p className="lifecycle-recommendation">{t('pages.inactiveRecommendation')}</p>}
               <div className="security-device-meta"><div><span>{t('pages.osBrowser')}</span><strong>{[device.os, device.browser].filter(Boolean).join(' · ') || '—'}</strong></div><div><span>{t('pages.deviceRecognition')}</span><strong>{t(device.recognized ? 'pages.deviceRecognized' : 'pages.deviceNotRecognized')}</strong></div><div><span>{t('pages.lastSeen')}</span><strong>{lastSeen}</strong></div><div><span>{t('pages.deviceLoginCount')}</span><strong>{device.login_count}</strong></div></div>
-              {latest ? <section className="security-device-risk-history-section"><h3>{t('pages.deviceRiskHistory')}</h3><div className="security-device-risk-history">{device.risk_history.slice(0, 5).map((item: Record<string, any>) => <div key={String(item.id)}><span>{new Intl.DateTimeFormat(dateLocale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.created_at))}</span><strong>{item.score}/{item.score_max ?? 95} · {t(`pages.riskDecision_${String(item.decision).toUpperCase()}`)}</strong></div>)}</div></section> : <p className="empty-state">{t('pages.deviceNoRiskYet')}</p>}
+              {latest ? <section className="security-device-risk-history-section"><h3>{t('pages.deviceRiskHistory')}</h3><div className="security-device-risk-history">{device.risk_history.slice(0, 5).map((item: Record<string, any>) => <div key={String(item.id)}><span>{new Intl.DateTimeFormat(dateLocale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.created_at))}</span><strong>{item.score_available ? `${item.score}/${item.score_max ?? 100}` : t('pages.securityAIScoreUnavailable')} · {t(`pages.riskDecision_${String(item.decision).toUpperCase()}`)}</strong></div>)}</div></section> : <p className="empty-state">{t('pages.deviceNoRiskYet')}</p>}
               <div className="security-action-row"><button className="table-action" onClick={() => { const name = window.prompt(t('pages.deviceNamePrompt'), device.name || t('pages.deviceFallback')); if (name?.trim()) void doAction(() => api.patch(`/security/devices/${String(device.id)}`, { device_name: name.trim() }), t('pages.deviceRenamed')) }}>{t('pages.renameDevice')}</button><button className="table-action danger-text" onClick={() => setLockdownTarget({ id: device.id, name: device.name || t('pages.deviceFallback') })}>{t('pages.emergencyLockdown')}</button></div>
             </section>
           })}</div>}
@@ -979,30 +1047,31 @@ function RiskEngineV2PolicyForm({ policy, busy, onSave }: { policy: Record<strin
   const ruleDescription = (id: string, english: string) => {
     if (i18n.language !== 'vi') return english
     const vi: Record<string, string> = {
-      AUTH_001: 'Xác minh Passkey thành công.', AUTH_002: 'Chữ ký FIDO không hợp lệ; chặn đăng nhập.', AUTH_003: 'Thử thách FIDO hết hạn; chặn đăng nhập.', AUTH_004: 'Phát hiện phát lại thử thách; chặn đăng nhập.', AUTH_005: 'Không tìm thấy thông tin Passkey; chặn đăng nhập.', AUTH_006: 'Passkey đã bị thu hồi; chặn đăng nhập.', AUTH_007: 'Tài khoản bị khóa hoặc vô hiệu hóa.', HR_IP_BLACKLIST_NEW_LOCATION: 'IP trong danh sách đen kết hợp với vị trí mới; chặn ngay.',
+      AUTH_001: 'Xác minh Passkey thành công.', AUTH_002: 'Chữ ký FIDO không hợp lệ; chặn đăng nhập.', AUTH_003: 'Thử thách FIDO hết hạn; chặn đăng nhập.', AUTH_004: 'Phát hiện phát lại thử thách; chặn đăng nhập.', AUTH_005: 'Không tìm thấy thông tin Passkey; chặn đăng nhập.', AUTH_006: 'Passkey đã bị thu hồi; chặn đăng nhập.', AUTH_007: 'Tài khoản bị khóa hoặc vô hiệu hóa.', HR_IP_BLACKLIST_NEW_LOCATION: 'Luật kết hợp cũ đã được thay bằng chặn cứng khi IP được xác nhận nằm trong danh sách đen.',
       DEVICE_001: 'Thiết bị đã có lịch sử trong tài khoản.', DEVICE_002: 'Thiết bị chưa có trong lịch sử tài khoản.', DEVICE_003: 'Dấu hiệu thiết bị thay đổi nhẹ.', DEVICE_004: 'Trình duyệt hoặc hệ điều hành chưa quen thuộc.', DEVICE_005: 'Có dữ liệu xác nhận thiết bị từng bị lạm dụng.', DEVICE_006: 'Luật danh sách chặn thiết bị cũ đã ngừng dùng trong V4.', DEVICE_007: 'Phát hiện dấu hiệu bot hoặc tự động hóa.',
-      NETWORK_001: 'Địa chỉ mạng từng được ghi nhận.', NETWORK_002: 'Địa chỉ mạng mới so với lịch sử thiết bị.', NETWORK_003: 'Nhà cung cấp tích hợp báo VPN hoặc proxy.', NETWORK_004: 'Nhà cung cấp tích hợp báo uy tín IP thấp.', NETWORK_005: 'Nguồn tình báo xác nhận IP nguy hiểm.', NETWORK_006: 'Tốc độ đăng nhập thất bại từ IP cao.', NETWORK_007: 'IP nằm trong danh sách đen.',
+      NETWORK_001: 'Địa chỉ mạng từng được ghi nhận.', NETWORK_002: 'Địa chỉ mạng mới so với lịch sử thiết bị.', NETWORK_003: 'Nhà cung cấp tích hợp báo VPN hoặc proxy.', NETWORK_004: 'Nhà cung cấp tích hợp báo uy tín IP thấp.', NETWORK_005: 'Nguồn tình báo xác nhận IP nguy hiểm.', NETWORK_006: 'Tốc độ đăng nhập thất bại từ IP cao.', NETWORK_007: 'IP nằm trong danh sách đen; chặn cứng.', NETWORK_008: 'Nhiều tài khoản đăng nhập từ cùng IP trong cửa sổ thời gian.',
       LOCATION_001: 'Vị trí đã từng được ghi nhận.', LOCATION_002: 'Dữ liệu vị trí đã xác minh cho thấy vị trí mới.', LOCATION_003: 'Dữ liệu đã xác minh cho thấy quốc gia mới.', LOCATION_004: 'Lịch sử và thời gian xác minh di chuyển bất khả thi.',
-      BEHAVIOR_001: 'Hành vi đăng nhập nằm trong mức quan sát thông thường.', BEHAVIOR_002: 'Tần suất đăng nhập khác thường.', BEHAVIOR_003: 'Có ít nhất 3 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_004: 'Có ít nhất 3 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_005: 'Có ít nhất 3 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_007: 'Nhiều tài khoản đã thử đăng nhập từ cùng IP.', ACCOUNT_001: 'Tín hiệu rò rỉ thông tin xác thực (chỉ tham khảo).', ACCOUNT_002: 'Tài khoản vừa khôi phục trong 24 giờ qua.',
-      SESSION_001: 'Ngữ cảnh phiên bình thường.', SESSION_002: 'Luật phiên cũ đã ngừng chấm điểm trong V4.', SESSION_003: 'Luật phát lại phiên cũ đã chuyển khỏi Risk Engine V4.', SESSION_004: 'Luật sửa đổi phiên cũ đã chuyển khỏi Risk Engine V4.', AI_ANOMALY: 'Gemini chỉ giải thích tham khảo; 0 điểm.'
+      BEHAVIOR_001: 'Hành vi đăng nhập nằm trong mức quan sát thông thường.', BEHAVIOR_002: 'Tần suất đăng nhập khác thường.', BEHAVIOR_003: 'Có ít nhất 3 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_004: 'Có ít nhất 3 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_005: 'Có ít nhất 3 lần đăng nhập thất bại trong cửa sổ cấu hình.', BEHAVIOR_007: 'Nhiều tài khoản có lần đăng nhập thất bại gần đây từ cùng IP; chỉ chấm một lần, không cộng trùng với NETWORK_008.', ACCOUNT_001: 'Tín hiệu rò rỉ thông tin xác thực (chỉ tham khảo).', ACCOUNT_002: 'Tài khoản vừa khôi phục trong 24 giờ qua.',
+      SESSION_001: 'Ngữ cảnh phiên bình thường.', SESSION_002: 'Luật phiên cũ đã ngừng chấm điểm trong V4.', SESSION_003: 'Luật phát lại phiên cũ đã chuyển khỏi Risk Engine V4.', SESSION_004: 'Luật sửa đổi phiên cũ đã chuyển khỏi Risk Engine V4.', AI_ANOMALY: 'Gemini chỉ giải thích kết quả đã lưu; không cộng điểm và không đổi quyết định.'
     }
     return vi[id] ?? english
   }
   return <section className="data-card policy-editor risk-v2-policy-editor">
     <div className="policy-editor-heading"><div><div className="data-card-heading">{t('pages.riskV2RulesHeading')}</div><p>{t('pages.riskV2RulesDescription')}</p></div><span className="policy-version">{String(form.version)}</span></div>
     <form onSubmit={(event) => { event.preventDefault(); onSave(form) }}>
-      <fieldset className="policy-section"><legend>{t('pages.riskV2Thresholds')}</legend><label className="policy-active"><input type="checkbox" checked={form.engine_mode === 'ENFORCE'} onChange={(event) => setForm((current) => ({ ...current, engine_mode: event.target.checked ? 'ENFORCE' : 'OBSERVE' }))} /> {t('pages.riskV2Enforce')} · <strong>{String(form.engine_mode)}</strong></label><div className="policy-grid">
+      <fieldset className="policy-section"><legend>{t('pages.riskV2Thresholds')}</legend><div className="policy-grid">
         <div className="policy-readonly"><span>{t('pages.securityAllowBand')}</span><strong>0–29</strong></div>
         <div className="policy-readonly"><span>{t('pages.securityStepUpBand')}</span><strong>30–64</strong></div>
-        <div className="policy-readonly"><span>{t('pages.securityBlockBand')}</span><strong>65–95</strong></div>
+        <div className="policy-readonly"><span>{t('pages.securityBlockBand')}</span><strong>65–100</strong></div>
       </div><p className="policy-total" role="status">{t('pages.riskV2Ranges')}</p></fieldset>
       <fieldset className="policy-section"><legend>{t('pages.riskV2AiConfig')}</legend><div className="policy-grid">
-        <div className="policy-readonly"><span>{t('pages.riskV2AiMax')}</span><strong>0 · {t('pages.riskV2AdvisoryOnly')}</strong></div>
-        <label>{t('pages.riskV2AiConfidence')}<input type="number" min="0" max="1" step="0.05" value={form.ai_min_confidence} onChange={(event) => setForm((current) => ({ ...current, ai_min_confidence: Number(event.target.value) }))} /></label>
+        <div className="policy-readonly"><span>{t('pages.securityRiskScore')}</span><strong>{t('pages.riskV2FixedRuleScoring')}</strong></div>
+        <div className="policy-readonly"><span>{t('pages.riskV2AiPoints')}</span><strong>{Number(form.ai_max_points ?? 100)}</strong></div>
+        <div className="policy-readonly"><span>{t('pages.riskV2Mode')}</span><strong>OBSERVE</strong></div>
         <label>{t('pages.riskV2AiTimeout')}<input type="number" min="1" max="10" value={form.ai_timeout_seconds} onChange={(event) => setForm((current) => ({ ...current, ai_timeout_seconds: Number(event.target.value) }))} /></label>
         <label>{t('pages.riskV2VelocityWindow')}<input type="number" min="60" max="86400" step="60" value={form.velocity_window_seconds} onChange={(event) => setForm((current) => ({ ...current, velocity_window_seconds: Number(event.target.value) }))} /></label>
         <label>{t('pages.riskV2NetworkFailedThreshold')}<input type="number" min="1" max="1000" value={form.network_failed_threshold} onChange={(event) => setForm((current) => ({ ...current, network_failed_threshold: Number(event.target.value) }))} /></label>
-      </div><label className="policy-active"><input type="checkbox" checked={Boolean(form.ai_enabled)} onChange={(event) => setForm((current) => ({ ...current, ai_enabled: event.target.checked }))} /> {t('pages.riskV2AiEnabled')}</label><p className="policy-total">{t('pages.riskV2AdvisoryOnly')}</p></fieldset>
+      </div><p className="policy-total">{t('pages.riskV2ExplanationFailureNote')}</p></fieldset>
       <fieldset className="policy-section"><legend>{t('pages.riskV2Caps')}</legend><div className="policy-grid">
         {Object.entries(form.category_caps).filter(([category]) => ['DEVICE', 'NETWORK', 'LOCATION', 'BEHAVIOR', 'ACCOUNT'].includes(category)).map(([category, value]) => <div className="policy-readonly" key={category}><span>{t(`pages.riskCategory_${category}`)} · {t('pages.riskV2CategoryCap')}</span><strong>{Number(value)}</strong></div>)}
       </div></fieldset>
@@ -1133,9 +1202,10 @@ function DataTable({ rows, columns, renderActions, compact = false, variant = 'd
   const formatCell = (column: string, value: unknown, row: Record<string, unknown>) => {
     if (value == null || value === '') return '—'
     if (column === 'location_score' && typeof value === 'number') return `${value} / 15`
+    if (column === 'score' && row.score_available !== true) return t('pages.securityAIScoreUnavailable')
     if (typeof value === 'object') return <details className="table-object-details"><summary>{t('pages.viewDetails')}</summary><pre>{JSON.stringify(value, null, 2)}</pre></details>
     if (compact && ['created_at','last_seen_at','last_active_at'].includes(column) && typeof value === 'string') { const date = new Date(value); if (!Number.isNaN(date.getTime())) return <time dateTime={date.toISOString()}>{new Intl.DateTimeFormat(language.resolvedLanguage?.startsWith('vi') ? 'vi-VN' : 'en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(date)}</time> }
-    const rendered = column === 'score' && typeof value === 'number' ? `${Math.round(value)} / ${String(row.score_max ?? 95)}` : displayValue(value)
+    const rendered = column === 'score' && typeof value === 'number' ? `${Math.round(value)} / ${String(row.score_max ?? 100)}` : displayValue(value)
     const normalizedUserLoginStatus = userLoginHistory && column === 'status' ? String(value).toLowerCase().replaceAll('-', '_').replaceAll(' ', '_') : ''
     const userLoginStatusBadge = normalizedUserLoginStatus === 'success' || normalizedUserLoginStatus === 'failed'
     const badge = compact || (variant === 'users' && column === 'status') || userLoginStatusBadge ? statusClass(column, value) : ''

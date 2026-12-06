@@ -3,16 +3,48 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from ipaddress import IPv4Address, IPv6Address
+import logging
 import re
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models.entities import AuditLog, Device, LoginAttempt, RiskAssessment, RiskEngineV2Policy, RiskPolicy, User, UserSession
-from app.services.risk_v2 import effective_risk_config, evaluate_risk_v2
+from app.risk_constants import RISK_SCORE_MAX
+from app.services.gemini_anomaly import GeminiAnomalyError, GeminiRiskScorer
+from app.services.risk_v2 import (
+    CATEGORY_CAPS,
+    build_gemini_risk_evaluation,
+    effective_risk_config,
+    evaluateHardRules,
+)
 from app.services.risk_evidence import HttpNetworkIntelProvider, MaxMindGeoIPProvider, assess_location_evidence, normalize_ip
+
+logger = logging.getLogger(__name__)
+
+
+def _has_successful_account_ip_history(
+    db: Session,
+    *,
+    user_id: UUID,
+    ip_address: str | IPv4Address | IPv6Address,
+    attempt_id: UUID,
+) -> bool:
+    return db.scalar(
+        select(LoginAttempt.id)
+        .where(
+            LoginAttempt.user_id == user_id,
+            LoginAttempt.status == "success",
+            LoginAttempt.is_simulated.is_(False),
+            LoginAttempt.ip_address == ip_address,
+            LoginAttempt.id != attempt_id,
+        )
+        .limit(1)
+    ) is not None
 
 
 def _minor_user_agent_change(previous: str | None, current: str | None) -> bool:
@@ -30,6 +62,158 @@ def _minor_user_agent_change(previous: str | None, current: str | None) -> bool:
     return versionless(previous) == versionless(current)
 
 
+def _build_unscored_block_evaluation(
+    context: dict[str, Any],
+    config: dict[str, Any],
+    *,
+    ai_status: str,
+    ai_error: str | None = None,
+    decision_reason: str | None = None,
+) -> dict[str, Any]:
+    hard_factors = evaluateHardRules(context, config)
+    hard_block = bool(hard_factors)
+    coverage = context.get("_coverage", {})
+    categories = [
+        {
+            "category": category,
+            "score": 0,
+            "max_score": cap,
+            "status": coverage.get(category, "UNKNOWN"),
+            "factors": [factor for factor in hard_factors if factor["category"] == category],
+        }
+        for category, cap in CATEGORY_CAPS.items()
+    ]
+    signals = {
+        key: context[key]
+        for key in (
+            "fido_verified", "challenge_expired", "challenge_replayed",
+            "credential_exists", "credential_revoked", "account_active",
+            "failed_attempts_window",
+        )
+        if context.get(key) is not None
+    }
+    explanation = "; ".join(factor["reason"] for factor in hard_factors) if hard_factors else "No risk score was calculated for this blocked request."
+    decision_reason = "SECURITY_GATE" if hard_block else decision_reason or (
+        "RATE_LIMITED" if ai_error == "LOGIN_RATE_LIMITED" else "AI_SCORING_UNAVAILABLE"
+    )
+    return {
+        "score": 0,
+        "score_available": False,
+        "score_max": RISK_SCORE_MAX,
+        "score_source": "NOT_SCORED",
+        "level": "CRITICAL",
+        "decision": "BLOCK",
+        "recommended_action": "BLOCK",
+        "effective_decision": "BLOCK",
+        "actual_action": "BLOCK",
+        "engine_mode": "OBSERVE",
+        "decision_reason": decision_reason,
+        "requires_step_up": False,
+        "hard_block": hard_block,
+        "hard_block_reasons": [factor["reason"] for factor in hard_factors],
+        "categories": categories,
+        "category_scores": {
+            item["category"].lower(): {"score": 0, "max": item["max_score"], "status": item["status"]}
+            for item in categories
+        },
+        "factors": hard_factors,
+        "ai_status": ai_status,
+        "ai_points": 0,
+        "ai_suggested_points": 0,
+        "ai_score": None,
+        "ai_suggested_score": None,
+        "ai_suggested_group_scores": {},
+        "ai_suggested_rule_codes": [],
+        "ai_suggested_action": None,
+        "ai_score_source": "SECURITY_GATE" if hard_block else "NOT_SCORED",
+        "ai_anomaly_detected": None,
+        "ai_severity": None,
+        "ai_supporting_evidence_ids": [],
+        "ai_explanation": None,
+        "ai_score_enabled": True,
+        "ai_max_points": RISK_SCORE_MAX,
+        "ai_confidence": None,
+        "ai_reasoning": None,
+        "ai_signals": [],
+        "ai_recommendation": None,
+        "ai_error": ai_error,
+        "explanation": explanation,
+        "config_version": config["version"],
+        "evaluated_at": datetime.now(timezone.utc).isoformat(),
+        "signals": signals,
+        "evidence_coverage": coverage,
+        "evidence_coverage_details": context.get("_coverage_details", {}),
+        "telemetry": {"geoip": context.get("geoip_evidence"), "network": context.get("network_evidence")},
+        "location_evidence": context.get("_location_evidence"),
+        "high_confidence_independent_signal_count": 0,
+    }
+
+
+def evaluate_failed_passkey_risk(
+    db: Session,
+    *,
+    user: User,
+    attempt: LoginAttempt,
+    now: datetime,
+    security_signals: dict[str, Any],
+    response_language: str = "en",
+) -> tuple[dict[str, Any], RiskPolicy | None, dict[str, Any]]:
+    """Score a rejected Passkey ceremony while preserving its Security Gate block."""
+    policy = db.scalar(select(RiskEngineV2Policy).where(RiskEngineV2Policy.is_active.is_(True)).limit(1))
+    risk_config = effective_risk_config(policy.config if policy else {})
+    risk_policy = db.scalar(select(RiskPolicy).where(RiskPolicy.is_active.is_(True)).limit(1))
+    failed_since = now - timedelta(seconds=int(risk_config["velocity_window_seconds"]))
+    failed_count = db.scalar(
+        select(func.count())
+        .select_from(LoginAttempt)
+        .where(
+            LoginAttempt.user_id == user.id,
+            LoginAttempt.status.in_(("failed", "blocked")),
+            LoginAttempt.is_simulated.is_(False),
+            LoginAttempt.created_at >= failed_since,
+        )
+    ) or 0
+    context: dict[str, Any] = {
+        **security_signals,
+        "failed_attempts_window": min(int(failed_count), 100),
+        "_coverage": {"BEHAVIOR": "AVAILABLE"},
+        "_evidence": {
+            "failed_attempts_window": {
+                "source": "login_attempts_database",
+                "status": "AVAILABLE",
+                "confidence": 1.0,
+                "independence_key": "account_failures",
+            },
+        },
+    }
+    settings = get_settings()
+    api_key = settings.gemini_api_key.get_secret_value().strip() if settings.gemini_api_key else ""
+    try:
+        ai_result = GeminiRiskScorer(
+            api_key,
+            settings.gemini_model,
+            timeout_seconds=int(risk_config["ai_timeout_seconds"]),
+            min_confidence=float(risk_config["ai_min_confidence"]),
+            response_language=response_language,
+        )(context)
+        evaluation = build_gemini_risk_evaluation(context, ai_result, config=risk_config)
+        evaluation["ai_model"] = settings.gemini_model
+        evaluation["ai_prompt_version"] = GeminiRiskScorer.PROMPT_VERSION
+    except GeminiAnomalyError as exc:
+        logger.warning("Gemini failed-passkey scoring unavailable (%s)", exc.error_code)
+        evaluation = _build_unscored_block_evaluation(
+            context,
+            risk_config,
+            ai_status=exc.error_code,
+            ai_error=exc.error_code,
+            decision_reason="AI_SCORING_UNAVAILABLE",
+        )
+        evaluation["ai_score_source"] = "AI_FAILURE_BLOCK"
+        evaluation["ai_model"] = settings.gemini_model
+        evaluation["ai_prompt_version"] = GeminiRiskScorer.PROMPT_VERSION
+    return evaluation, risk_policy, context
+
+
 def evaluate_login_risk_v2(
     db: Session,
     *,
@@ -39,6 +223,7 @@ def evaluate_login_risk_v2(
     now: datetime,
     authentication_method: str,
     challenge_duration_seconds: int | None = None,
+    response_language: str = "en",
 ) -> tuple[dict[str, Any], RiskEngineV2Policy | None, dict[str, Any]]:
     """Evaluate a verified login while treating unavailable telemetry as unknown."""
     policy = db.scalar(select(RiskEngineV2Policy).where(RiskEngineV2Policy.is_active.is_(True)).limit(1))
@@ -50,16 +235,19 @@ def evaluate_login_risk_v2(
     failed_count = db.scalar(select(func.count()).select_from(LoginAttempt).where(
         LoginAttempt.user_id == user.id,
         LoginAttempt.status.in_(("failed", "blocked")),
+        LoginAttempt.is_simulated.is_(False),
         LoginAttempt.created_at >= failed_since,
         LoginAttempt.id != attempt.id,
     )) or 0
-    recent_successes = db.scalar(select(func.count()).select_from(LoginAttempt).where(
+    recent_passkey_successes = db.scalar(select(func.count()).select_from(LoginAttempt).where(
         LoginAttempt.user_id == user.id,
+        LoginAttempt.method == "passkey",
         LoginAttempt.status == "success",
         LoginAttempt.is_simulated.is_(False),
         LoginAttempt.created_at >= now - timedelta(minutes=10),
         LoginAttempt.id != attempt.id,
     )) or 0
+    passkey_logins_10m = int(recent_passkey_successes) + int(authentication_method == "passkey")
 
     previous_ip = db.scalar(
         select(LoginAttempt.ip_address)
@@ -67,17 +255,29 @@ def evaluate_login_risk_v2(
             LoginAttempt.user_id == user.id,
             LoginAttempt.device_id == device.id,
             LoginAttempt.status == "success",
+            LoginAttempt.is_simulated.is_(False),
             LoginAttempt.id != attempt.id,
         )
         .order_by(LoginAttempt.created_at.desc())
         .limit(1)
     )
-    previous_account_ip = db.scalar(
-        select(LoginAttempt.ip_address)
-        .where(LoginAttempt.user_id == user.id, LoginAttempt.status == "success", LoginAttempt.id != attempt.id)
-        .order_by(LoginAttempt.created_at.desc()).limit(1)
+    has_account_history = db.scalar(
+        select(LoginAttempt.id)
+        .where(
+            LoginAttempt.user_id == user.id,
+            LoginAttempt.status == "success",
+            LoginAttempt.is_simulated.is_(False),
+            LoginAttempt.id != attempt.id,
+        )
+        .limit(1)
+    ) is not None
+    known_ip = (
+        _has_successful_account_ip_history(
+            db, user_id=user.id, ip_address=attempt.ip_address, attempt_id=attempt.id
+        )
+        if has_account_history
+        else None
     )
-    has_account_history = db.scalar(select(LoginAttempt.id).where(LoginAttempt.user_id == user.id, LoginAttempt.status == "success", LoginAttempt.id != attempt.id).limit(1)) is not None
     previous_agent = db.scalar(select(LoginAttempt.user_agent).where(
         LoginAttempt.user_id == user.id, LoginAttempt.status == "success", LoginAttempt.is_simulated.is_(False),
         LoginAttempt.user_agent.is_not(None), LoginAttempt.id != attempt.id,
@@ -145,6 +345,7 @@ def evaluate_login_risk_v2(
     ip_failures = db.scalar(select(func.count()).select_from(LoginAttempt).where(
         LoginAttempt.ip_address == attempt.ip_address,
         LoginAttempt.status.in_(("failed", "blocked")),
+        LoginAttempt.is_simulated.is_(False),
         LoginAttempt.created_at >= failed_since,
         LoginAttempt.id != attempt.id,
     )) or 0
@@ -152,11 +353,21 @@ def evaluate_login_risk_v2(
         select(func.count(func.distinct(LoginAttempt.user_id))).where(
             LoginAttempt.ip_address == attempt.ip_address,
             LoginAttempt.user_id.is_not(None),
+            LoginAttempt.is_simulated.is_(False),
             LoginAttempt.created_at >= failed_since,
-            LoginAttempt.id != attempt.id,
         )
     ) or 0
-    multi_account_ip = int(accounts_from_ip) + 1 >= 3
+    failed_accounts_from_ip = db.scalar(
+        select(func.count(func.distinct(LoginAttempt.user_id))).where(
+            LoginAttempt.ip_address == attempt.ip_address,
+            LoginAttempt.user_id.is_not(None),
+            LoginAttempt.status.in_(("failed", "blocked")),
+            LoginAttempt.is_simulated.is_(False),
+            LoginAttempt.created_at >= failed_since,
+        )
+    ) or 0
+    multi_account_failed_ip = int(failed_accounts_from_ip) >= 3
+    multi_account_ip = int(accounts_from_ip) >= 3 and not multi_account_failed_ip
     recent_recovery = db.scalar(select(AuditLog.id).where(
         AuditLog.actor_id == user.id,
         AuditLog.action == "recovery_code_used",
@@ -169,6 +380,7 @@ def evaluate_login_risk_v2(
             LoginAttempt.user_id == user.id,
             LoginAttempt.ip_address == attempt.ip_address,
             LoginAttempt.status.in_(("failed", "blocked")),
+            LoginAttempt.is_simulated.is_(False),
             LoginAttempt.created_at >= failed_since,
             LoginAttempt.id != attempt.id,
         )) or 0
@@ -177,19 +389,28 @@ def evaluate_login_risk_v2(
 
             attempt.status = "blocked"
             attempt.completed_at = now
-            limited_result = evaluate_risk_v2({"account_active": False}, config=risk_config)
+            limited_result = _build_unscored_block_evaluation(
+                {},
+                risk_config,
+                ai_status="SKIPPED_RATE_LIMITED",
+                ai_error="LOGIN_RATE_LIMITED",
+            )
+            limited_result.update({
+                "decision_reason": "RATE_LIMITED",
+                "ai_score_source": "NOT_SCORED",
+                "explanation": "Login rate limit exceeded; authentication blocked.",
+            })
             db.add(RiskAssessment(
                 id=uuid4(), login_attempt_id=attempt.id, policy_id=risk_policy.id,
-                v2_score_fraction=1, risk_level="high", decision="deny",
+                v2_score_fraction=0, risk_level="high", decision="deny",
                 features={"risk_engine_v2": limited_result, "signals": {"account_active": False}},
-                explanation={"summary": limited_result["explanation"], "engine": "HYBRID RULE + AI", "risk_engine_v2": limited_result},
+                explanation={"summary": limited_result["explanation"], "engine": "GEMINI AI", "risk_engine_v2": limited_result},
             ))
             db.add(AuditLog(actor_id=user.id, action="passkey_login_rate_limited", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=str(attempt.ip_address), details={"window_seconds": velocity_window, "failed_attempts": int(account_ip_velocity), "threshold": velocity_limit, "decision": "BLOCK"}))
             db.commit()
             context = {"limited": True, "window_seconds": velocity_window}
             raise LoginRateLimitExceeded(context)
     known_browser = previous_ip is not None
-    known_ip = None if previous_account_ip is None else normalize_ip(str(previous_account_ip)) == current_ip
     context: dict[str, Any] = {
         # Credential/challenge authentication was already verified by the existing login route.
         "fido_verified": True if authentication_method == "passkey" else None,
@@ -198,8 +419,8 @@ def evaluate_login_risk_v2(
         "known_browser": known_browser if has_account_history else None,
         "fingerprint_change": "minor" if minor_ua_change else None,
         "failed_attempts_window": min(failed_count, 100),
-        "login_frequency_unusual": int(recent_successes) >= 3,
-        "successful_logins_10m": int(recent_successes),
+        "login_frequency_unusual": passkey_logins_10m >= 3,
+        "passkey_logins_10m": passkey_logins_10m,
         "login_hour_utc": current_hour_utc,
         "login_hour_unusual": login_hour_unusual,
         "behavior_baseline": {"sample_count": len(trusted_hours), "minimum_samples": 20, "window_days": 60, "status": behavior_coverage},
@@ -208,6 +429,7 @@ def evaluate_login_risk_v2(
         "known_ip": known_ip,
         "ip_failed_velocity_high": ip_failures >= int(risk_config["network_failed_threshold"]),
         "multi_account_same_ip": multi_account_ip,
+        "multi_account_failed_same_ip": multi_account_failed_ip,
         "bot_detected": any(token in current_agent.lower() for token in ("headless", "selenium", "puppeteer", "playwright", "webdriver")),
         "unfamiliar_browser_os": bool(previous_agent and current_agent and previous_agent != current_agent and not minor_ua_change),
         "recently_recovered_sensitive_action": recent_recovery,
@@ -223,7 +445,7 @@ def evaluate_login_risk_v2(
         "LOCATION": "UNAVAILABLE",
         "BEHAVIOR": behavior_coverage,
         "SESSION": session_coverage,
-        "AI_ANOMALY": "DISABLED" if not risk_config["ai_enabled"] else "UNAVAILABLE",
+        "AI_ANOMALY": "PENDING_EXPLANATION",
     }
     evidence.update({
         "known_device": {"source": "authenticated_login_history", "status": coverage["DEVICE"], "confidence": 0.9 if has_account_history else None, "independence_key": "device_history"},
@@ -231,9 +453,10 @@ def evaluate_login_risk_v2(
         "failed_attempts_window": {"source": "login_attempts_database", "status": "AVAILABLE", "confidence": 1.0, "independence_key": "account_failures"},
         "ip_failed_velocity_high": {"source": "login_attempts_database", "status": "AVAILABLE", "confidence": 0.95, "independence_key": "ip_failures"},
         "multi_account_same_ip": {"source": "distinct_accounts_same_ip_history", "status": "AVAILABLE", "confidence": 0.95, "independence_key": "ip_account_fanout"},
+        "multi_account_failed_same_ip": {"source": "distinct_accounts_with_recent_failures_same_ip", "status": "AVAILABLE", "confidence": 0.95, "independence_key": "ip_account_failure_fanout"},
         "bot_detected": {"source": "user_agent_automation_markers", "status": "AVAILABLE", "confidence": 0.75, "independence_key": "automation_signal"},
         "unfamiliar_browser_os": {"source": "account_browser_os_history", "status": "AVAILABLE" if previous_agent else "INSUFFICIENT_DATA", "confidence": 0.85 if previous_agent else None, "independence_key": "browser_os_history"},
-        "login_frequency_unusual": {"source": "successful_login_attempts_10m", "status": "AVAILABLE", "confidence": 0.85, "independence_key": "account_login_burst"},
+        "passkey_logins_10m": {"source": "successful_passkey_logins_10m_including_current", "status": "AVAILABLE", "confidence": 1.0, "independence_key": "account_passkey_login_burst"},
         "login_hour_unusual": {"source": "trusted_passkey_history_60d", "status": behavior_coverage, "confidence": 0.8 if behavior_coverage == "AVAILABLE" else None, "independence_key": "account_behavior"},
         "session_context_unusual": {"source": "active_user_sessions", "status": session_coverage, "confidence": 0.85 if session_coverage == "AVAILABLE" else None, "independence_key": "active_session_load"},
         "fido_verified": {"source": "webauthn_verifier", "status": "AVAILABLE", "confidence": 1.0, "independence_key": "authentication"},
@@ -306,44 +529,39 @@ def evaluate_login_risk_v2(
         "LOCATION": {"code": geoip.reason or ("LOCATION_BASELINE_INSUFFICIENT" if coverage["LOCATION"] == "INSUFFICIENT_DATA" else "LOCATION_BASELINE_AVAILABLE")},
         "BEHAVIOR": {"code": "BEHAVIOR_BASELINE_AVAILABLE" if behavior_coverage == "AVAILABLE" else "BEHAVIOR_BASELINE_INSUFFICIENT" if behavior_coverage == "INSUFFICIENT_DATA" else "BEHAVIOR_BASELINE_ERROR", "sample_count": len(trusted_hours), "minimum_samples": 20, "window_days": 60},
         "SESSION": {"code": "SESSION_ACTIVE_COUNT_AVAILABLE" if session_coverage == "AVAILABLE" else "SESSION_ACTIVE_COUNT_ERROR", "active_session_count": active_sessions, "threshold": 5},
-        "AI_ANOMALY": {"code": "GEMINI_ADVISORY_ONLY" if risk_config["ai_enabled"] and settings.gemini_api_key and settings.gemini_api_key.get_secret_value().strip() else "GEMINI_UNAVAILABLE"},
+        "AI_ANOMALY": {"code": "GEMINI_PRIMARY_SCORER" if settings.gemini_api_key and settings.gemini_api_key.get_secret_value().strip() else "GEMINI_SCORER_UNAVAILABLE"},
     }
     context["_evidence"] = evidence
     context["geoip_evidence"] = geoip.to_dict()
     context["network_evidence"] = {"status": network_status, "source": network.source, "confidence": network.confidence, "asn": network.asn, "reputation": network.reputation, "reason": network.reason}
     api_key = settings.gemini_api_key.get_secret_value().strip() if settings.gemini_api_key else ""
-    gemini_enabled = bool(risk_config["ai_enabled"] and api_key)
-    coverage["AI_ANOMALY"] = "PARTIAL" if gemini_enabled else ("DISABLED" if not risk_config["ai_enabled"] else "UNAVAILABLE")
-    if gemini_enabled:
-        context["_ai_async"] = True
-
-    # The synchronous scorer never calls the provider. Gemini is scheduled by
-    # the route after the immutable score/decision snapshot has committed.
-    evaluation = evaluate_risk_v2(context, config=risk_config)
-    from app.services.gemini_anomaly import GeminiAnomalyAnalyst
-    evaluation["ai_model"] = settings.gemini_model if gemini_enabled else None
-    evaluation["ai_prompt_version"] = GeminiAnomalyAnalyst.PROMPT_VERSION if gemini_enabled else None
-    gemini_signals = {
-        "total_score": evaluation["score"],
-        "group_scores": {
-            category.upper(): int(score_data["score"])
-            for category, score_data in evaluation["category_scores"].items()
-            if category.upper() in {"DEVICE", "NETWORK", "LOCATION", "BEHAVIOR", "ACCOUNT"}
-        },
-        "triggered_rule_codes": sorted({
-            str(factor["rule_id"])
-            for factor in evaluation["factors"]
-            if int(factor.get("points", 0)) > 0
-        }),
-    }
-    gemini_task = {
-        "enabled": gemini_enabled and not evaluation.get("hard_block"),
-        "signals": gemini_signals,
-        "model": settings.gemini_model,
-        "timeout_seconds": int(risk_config["ai_timeout_seconds"]),
-        "min_confidence": float(risk_config["ai_min_confidence"]),
-    }
-    return evaluation, policy, {"risk_policy": risk_policy, "signals": context, "gemini_task": gemini_task}
+    try:
+        ai_result = GeminiRiskScorer(
+            api_key,
+            settings.gemini_model,
+            timeout_seconds=int(risk_config["ai_timeout_seconds"]),
+            min_confidence=float(risk_config["ai_min_confidence"]),
+            response_language=response_language,
+        )(context)
+        evaluation = build_gemini_risk_evaluation(context, ai_result, config=risk_config)
+        evaluation["ai_model"] = settings.gemini_model
+        evaluation["ai_prompt_version"] = GeminiRiskScorer.PROMPT_VERSION
+    except GeminiAnomalyError as exc:
+        logger.warning("Gemini risk scoring unavailable (%s)", exc.error_code)
+        evaluation = _build_unscored_block_evaluation(
+            context,
+            risk_config,
+            ai_status=exc.error_code,
+            ai_error=exc.error_code,
+            decision_reason="AI_SCORING_UNAVAILABLE",
+        )
+        evaluation["ai_score_source"] = "AI_FAILURE_BLOCK"
+        evaluation["ai_score_enabled"] = True
+        evaluation["ai_max_points"] = RISK_SCORE_MAX
+        evaluation["ai_model"] = settings.gemini_model
+        evaluation["ai_prompt_version"] = GeminiRiskScorer.PROMPT_VERSION
+        ai_result = None
+    return evaluation, policy, {"risk_policy": risk_policy, "signals": context, "ai_result": ai_result}
 
 
 class LoginRateLimitExceeded(RuntimeError):

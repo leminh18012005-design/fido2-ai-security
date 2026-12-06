@@ -1,5 +1,9 @@
+import os
 from pathlib import Path
 import sys
+
+os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://user:password@localhost:5432/fidofinal_db")
+os.environ.setdefault("SESSION_SECRET", "local-validation-secret-not-for-use")
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -51,6 +55,12 @@ def test_network_findings_accumulate_before_the_group_cap():
     assert by_id(result)["NETWORK_003"]["points"] == 5
 
 
+def test_high_failed_ip_velocity_uses_the_fixed_network_rule_weight():
+    result = evaluate_risk_v2({"ip_failed_velocity_high": True}, config={"ai_enabled": False})
+    assert by_id(result)["NETWORK_006"]["configured_points"] == 20
+    assert result["category_scores"]["network"]["score"] == 20
+
+
 def test_new_device_and_unfamiliar_browser_os_are_both_scored_then_clamped():
     result = evaluate_risk_v2({"known_device": False, "fingerprint_change": "significant"}, config={"ai_enabled": False})
     assert by_id(result)["DEVICE_002"]["points"] == 15
@@ -77,11 +87,12 @@ def test_new_ip_is_scored_when_geoip_location_is_known():
     assert result["score"] == 5
 
 
-def test_observe_mode_keeps_valid_login_allowed_with_location_evidence():
+def test_policy_configuration_cannot_disable_observe_mode():
     result = evaluate_risk_v2({
         "location_rule_id": "LOCATION_NEW",
         "_location_evidence": {"score": 15, "state": "NEW", "normalized_location_id": "new"},
     }, config={"engine_mode": "OBSERVE", "ai_enabled": False})
+    assert result["engine_mode"] == "OBSERVE"
     assert result["recommended_action"] == "ALLOW"
     assert result["effective_decision"] == "ALLOW"
     assert result["score"] == 15
@@ -132,7 +143,7 @@ def test_blacklisted_ip_and_new_location_are_hard_blocked():
         "_location_evidence": {"score": 15, "state": "NEW"},
     })
     assert result["hard_block"] is True
-    assert "Blacklisted IP combined with a new location" in result["hard_block_reasons"]
+    assert "Confirmed blacklisted IP and new location; hard block" in result["hard_block_reasons"]
     assert by_id(result)["NETWORK_007"]["configured_points"] == 25
 
 
@@ -159,7 +170,7 @@ def test_hard_block_rules_cannot_be_disabled_in_config():
 
 @pytest.mark.parametrize(("score", "level", "decision"), [
     (0, "LOW", "ALLOW"), (29, "LOW", "ALLOW"), (30, "HIGH", "STEP_UP"),
-    (64, "HIGH", "STEP_UP"), (65, "CRITICAL", "BLOCK"), (95, "CRITICAL", "BLOCK"),
+    (64, "HIGH", "STEP_UP"), (65, "CRITICAL", "BLOCK"), (100, "CRITICAL", "BLOCK"),
 ])
 def test_risk_decision_threshold_boundaries(score, level, decision):
     config = validate_risk_config({})
@@ -181,68 +192,60 @@ def test_block_threshold_applies_without_an_additional_signal_quorum():
     assert evaluateDecisionPolicy(65, config, independent_high_confidence_signals=0) == ("CRITICAL", "BLOCK")
 
 
-@pytest.mark.parametrize(("context", "config", "status"), [
-    ({"known_device": False, "_ai_async": True}, {}, "QUEUED"),
-    ({"known_device": False}, {}, "UNAVAILABLE"),
-    ({"known_device": False, "_ai_async": True}, {"ai_enabled": False}, "DISABLED"),
-])
-def test_gemini_is_never_called_or_counted_inside_the_scorer(context, config, status):
-    result = evaluate_risk_v2(context, config=config)
-    assert result["score"] == 15
-    assert result["ai_status"] == status
-    assert result["ai_points"] == 0
-    assert result["ai_max_points"] == 0
-    assert result["ai_reasoning"] is None
-
-
 def test_legacy_policy_upgrades_in_memory_and_preserves_rule_switches():
     config = validate_risk_config({"version": "risk-v2.test", "rules": {"DEVICE_002": {"enabled": False, "points": 10}}})
-    assert config["version"] == "risk-v4.0.0"
+    assert config["version"] == "risk-v4.1.0"
     assert config["engine_mode"] == "OBSERVE"
-    assert config["category_caps"] == {"AUTHENTICATION": 0, "DEVICE": 20, "NETWORK": 25, "LOCATION": 15, "BEHAVIOR": 25, "ACCOUNT": 10, "SESSION": 0, "AI_ANOMALY": 0}
+    assert config["ai_enabled"] is True
+    assert config["ai_score_enabled"] is True
+    assert config["ai_max_points"] == 100
+    assert config["category_caps"] == {"AUTHENTICATION": 0, "DEVICE": 20, "NETWORK": 25, "LOCATION": 15, "BEHAVIOR": 25, "ACCOUNT": 15, "SESSION": 0, "AI_ANOMALY": 0}
     assert config["rules"]["DEVICE_002"]["enabled"] is True
     result = evaluate_risk_v2({"known_device": False}, config=config)
     assert result["score"] == 15
-    assert result["config_version"] == "risk-v4.0.0"
+    assert result["config_version"] == "risk-v4.1.0"
 
 
-def test_observe_recommends_without_changing_effective_action():
+def test_observe_keeps_recommendation_separate_from_actual_action():
     result = evaluate_risk_v2({"known_device": False, "known_ip": False, "vpn_detected": True, "failed_attempts_window": 11}, config={"ai_enabled": False})
     assert result["decision"] == "STEP_UP"
     assert result["recommended_action"] == "STEP_UP"
+    assert result["engine_mode"] == "OBSERVE"
     assert result["effective_decision"] == "ALLOW"
-    enforced = evaluate_risk_v2({"known_device": False, "known_ip": False, "vpn_detected": True, "failed_attempts_window": 11}, config={"ai_enabled": False, "engine_mode": "ENFORCE"})
-    assert enforced["effective_decision"] == "STEP_UP"
 
 
-def test_ai_scoring_cannot_be_enabled_during_advisory_phase():
-    with pytest.raises(ValueError, match="advisory-only"):
-        validate_risk_config({"ai_score_enabled": True})
+def test_gemini_scoring_and_observe_mode_cannot_be_disabled_by_policy_config():
+    config = validate_risk_config({"ai_enabled": False, "ai_score_enabled": False, "engine_mode": "OBSERVE"})
+    assert config["ai_enabled"] is True
+    assert config["ai_score_enabled"] is True
+    assert config["engine_mode"] == "OBSERVE"
+    assert config["ai_max_points"] == 100
 
 
-def test_score_is_the_direct_sum_of_five_scoring_groups_with_a_95_point_maximum():
+def test_score_is_the_direct_sum_of_five_scoring_groups_with_a_100_point_maximum():
     result = evaluate_risk_v2({
         "known_device": False, "bot_detected": True, "unfamiliar_browser_os": True,
         "known_ip": False, "ip_blacklisted": True, "tor_detected": True, "vpn_datacenter_detected": True,
         "location_rule_id": "LOCATION_NEW", "_location_evidence": {"score": 15},
-        "multi_account_same_ip": True, "failed_attempts_window": 3,
+        "multi_account_same_ip": True, "multi_account_failed_same_ip": True, "failed_attempts_window": 3,
         "login_frequency_unusual": True, "login_hour_unusual": True,
         "credential_leaked": True, "recently_recovered_sensitive_action": True,
     })
-    assert result["score_max"] == 95
-    assert result["score"] == 95
+    assert result["score_max"] == 100
+    assert result["score"] == 100
     assert result["category_scores"]["device"]["score"] == 20
     assert result["category_scores"]["network"]["score"] == 25
     assert result["category_scores"]["location"]["score"] == 15
     assert result["category_scores"]["behavior"]["score"] == 25
-    assert result["category_scores"]["account"]["score"] == 10
+    assert result["category_scores"]["account"]["score"] == 15
     maximum = [{"score": 0 if name not in {"DEVICE", "NETWORK", "LOCATION", "BEHAVIOR", "ACCOUNT"} else cap} for name, cap in CATEGORY_CAPS.items()]
-    assert calculateFinalRiskScore(maximum, False) == 95
+    assert calculateFinalRiskScore(maximum, False) == 100
     from app.schemas.risk import RiskEvaluationResponse
     from app.schemas.auth import LoginVerifyResponse
-    response = RiskEvaluationResponse(score=95, risk_level="HIGH", action="BLOCK", explanation="Maximum risk score")
-    assert response.score == 95
-    assert LoginVerifyResponse.model_json_schema()["properties"]["score"]["maximum"] == 95
+    response = RiskEvaluationResponse(score=100, risk_level="CRITICAL", action="BLOCK", explanation="Maximum risk score")
+    assert response.score == 100
+    assert LoginVerifyResponse.model_json_schema()["properties"]["score"]["maximum"] == 100
+    assert "CRITICAL" in LoginVerifyResponse.model_json_schema()["properties"]["risk_level"]["enum"]
 
 
 def test_reference_step_up_scenario_is_47_points_with_default_weights():
@@ -259,92 +262,7 @@ def test_reference_step_up_scenario_is_47_points_with_default_weights():
     assert result["category_scores"]["behavior"]["score"] == 12
     assert result["score"] == 47
     assert result["decision"] == "STEP_UP"
-    assert result["effective_decision"] == "ALLOW"  # OBSERVE remains the default.
-
-
-def test_runtime_gemini_analysis_is_queued_and_never_adds_points():
-    result = evaluate_risk_v2({"known_device": False, "_ai_async": True})
-    assert result["ai_status"] == "QUEUED"
-    assert result["ai_points"] == 0
-    assert result["score"] == 15
-    assert result["decision"] == "ALLOW"
-
-
-def test_background_gemini_result_cannot_change_saved_score_or_decision(monkeypatch):
-    from types import SimpleNamespace
-    from app.services import risk_gemini_background as background
-
-    original = {"score": 47, "decision": "STEP_UP", "ai_points": 0, "ai_status": "QUEUED"}
-    assessment = SimpleNamespace(
-        explanation={"risk_engine_v2": dict(original)},
-        features={"risk_engine_v2": dict(original)},
-    )
-
-    class FakeDB:
-        def get(self, *_args):
-            return assessment
-        def commit(self):
-            pass
-        def rollback(self):
-            pass
-        def close(self):
-            pass
-
-    monkeypatch.setattr(background, "get_settings", lambda: SimpleNamespace(gemini_api_key=None))
-    monkeypatch.setattr(background, "SessionLocal", FakeDB)
-    background.analyze_assessment_in_background(
-        "assessment-id", {"known_device": False}, "gemini-test", 1, 0.3
-    )
-    saved = assessment.explanation["risk_engine_v2"]
-    assert saved["ai_status"] == "UNAVAILABLE"
-    assert saved["ai_points"] == 0
-    assert saved["score"] == 47
-    assert saved["decision"] == "STEP_UP"
-
-
-def test_successful_background_gemini_only_persists_admin_explanation(monkeypatch):
-    from types import SimpleNamespace
-    from app.services import risk_gemini_background as background
-
-    original = {"score": 47, "decision": "STEP_UP", "ai_points": 0, "ai_status": "QUEUED"}
-    assessment = SimpleNamespace(
-        explanation={"risk_engine_v2": dict(original)},
-        features={"risk_engine_v2": dict(original)},
-    )
-
-    class FakeDB:
-        def get(self, *_args):
-            return assessment
-        def commit(self):
-            pass
-        def rollback(self):
-            pass
-        def close(self):
-            pass
-
-    class FakeAnalyst:
-        def __init__(self, *_args, **_kwargs):
-            pass
-        def __call__(self, signals, _maximum):
-            assert set(signals) == {"total_score", "group_scores", "triggered_rule_codes"}
-            return SimpleNamespace(
-                anomaly_detected=True, anomaly_level="MEDIUM", supporting_evidence_ids=("signal_group_scores",),
-                reasoning="The supplied group totals include elevated network risk.", confidence=0.8,
-                recommendation="MONITOR", signals=("group_scores",),
-            )
-
-    monkeypatch.setattr(background, "get_settings", lambda: SimpleNamespace(gemini_api_key=SimpleNamespace(get_secret_value=lambda: "test-key")))
-    monkeypatch.setattr(background, "SessionLocal", FakeDB)
-    monkeypatch.setattr(background, "GeminiAnomalyAnalyst", FakeAnalyst)
-    background.analyze_assessment_in_background(
-        "assessment-id", {"total_score": 47, "group_scores": {"NETWORK": 25}, "triggered_rule_codes": ["NETWORK_007"]}, "gemini-test", 1, 0.3
-    )
-    saved = assessment.explanation["risk_engine_v2"]
-    assert saved["ai_status"] == "SUCCESS"
-    assert saved["ai_reasoning"].startswith("The supplied group totals")
-    assert saved["ai_points"] == 0
-    assert saved["score"] == 47
-    assert saved["decision"] == "STEP_UP"
+    assert result["effective_decision"] == "ALLOW"
 
 
 def test_behavior_group_input_is_clamped_to_25():

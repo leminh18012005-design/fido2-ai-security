@@ -149,6 +149,7 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
         db, user=user, device=device, attempt=attempt, now=now,
         authentication_method="password",
         challenge_duration_seconds=None,
+        response_language=request.headers.get("accept-language", "en"),
     )
     active_policy = integration["risk_policy"]
     active_policy_id = active_policy.id if active_policy else None
@@ -171,36 +172,28 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
     evaluation["location_evidence"] = location_evidence
     from types import SimpleNamespace
     explanation = str(evaluation["explanation"])
-    if evaluation.get("ai_reasoning"):
-        explanation = f"{explanation} Gemini: {evaluation['ai_reasoning']}"
-    elif evaluation["ai_status"] != "SUCCESS":
-        explanation = f"{explanation} AI status: {evaluation['ai_status']}; deterministic rules continued without AI points."
-    result = SimpleNamespace(level=mapped_level, action=mapped_action, explanation=explanation, engine="HYBRID RULE + AI")
+    result = SimpleNamespace(level=mapped_level, action=mapped_action, explanation=explanation, engine="RISK ENGINE V4.1 + GEMINI AI SCORING")
     result_context = {"risk_engine_v2": evaluation, "signals": evaluation["signals"]}
     active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
     assessment_id = uuid4()
-    db.add(RiskAssessment(
+    risk_assessment = RiskAssessment(
         id=assessment_id, login_attempt_id=attempt.id, model_id=active_model_id, policy_id=active_policy_id,
         v2_score_fraction=overall_score / 100,
         risk_level={"LOW": "low", "GUARDED": "medium", "HIGH": "medium", "CRITICAL": "high"}[evaluation["level"]],
         decision={"ALLOW": "allow", "STEP_UP": "step_up", "BLOCK": "deny"}[result.action],
         features=result_context,
         explanation={"summary": result.explanation, "engine": result.engine, "risk_engine_v2": evaluation},
-    ))
+    )
+    db.add(risk_assessment)
     attempt.status = {"ALLOW": "success", "STEP_UP": "step_up_required", "BLOCK": "blocked"}[result.action]
     attempt.completed_at = now
     db.add(AuditLog(actor_id=user.id, action="password_login_risk_evaluated", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={}))
     if evaluation["decision"] == "MONITOR":
         db.add(AuditLog(actor_id=user.id, action="risk_engine_v2_monitor", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": overall_score, "config_version": evaluation["config_version"]}))
-    if evaluation.get("engine_mode") == "OBSERVE" and evaluation["decision"] != "ALLOW":
-        db.add(AuditLog(actor_id=user.id, action="risk_engine_v3_observe_recommendation", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": overall_score, "recommended_action": evaluation["decision"], "effective_action": evaluation["effective_decision"], "config_version": evaluation["config_version"]}))
-
     # --- XỬ LÝ KẾT QUẢ ---
     if result.action == "ALLOW":
         session, token = _new_session(db, user, attempt, None, result.level, request, False)
         db.commit()
-        from app.services.risk_gemini_background import schedule_gemini_analysis
-        schedule_gemini_analysis(background_tasks, assessment_id, integration.get("gemini_task"))
         set_auth_cookie(response, token, session.expires_at)
         return {
             "success": True, "user_id": str(user.id), "session_id": str(session.id), "access_token": token, "role": user.role, "requires_password_setup": False,
@@ -234,8 +227,6 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
             ), notify_admins=True
         )
         db.commit()
-        from app.services.risk_gemini_background import schedule_gemini_analysis
-        schedule_gemini_analysis(background_tasks, assessment_id, integration.get("gemini_task"))
         return {
             "success": False, "authentication": "verified", "score": int(overall_score),
             "risk_level": "MEDIUM", "action": "STEP_UP", "engine": result.engine, "step_up_required": True,
@@ -256,8 +247,6 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
     )
     db.add(AuditLog(actor_id=user.id, action="high_risk_password_login_blocked", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={}))
     db.commit()
-    from app.services.risk_gemini_background import schedule_gemini_analysis
-    schedule_gemini_analysis(background_tasks, assessment_id, integration.get("gemini_task"))
     return {
         "success": False, "authentication": "verified", "score": int(overall_score),
         "risk_level": "HIGH", "action": "BLOCK", "engine": result.engine,

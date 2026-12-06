@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,7 @@ from app.schemas.risk import (
     RiskEvaluationResponse,
 )
 from app.services.risk_chat import GeminiRiskChat, RiskChatUnavailable
+from app.services.risk_chat_tools import RiskChatDatabaseTools
 
 router = APIRouter(prefix="/risk", tags=["risk"])
 
@@ -70,7 +71,7 @@ def risk_chat(payload: RiskChatRequest, request: Request, auth: AuthenticatedUse
             "risk_level": {"LOW": "LOW", "GUARDED": "MEDIUM", "HIGH": "MEDIUM", "CRITICAL": "HIGH"}.get(latest_v2.get("level")),
             "action": {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}.get(latest_v2.get("decision")),
             "explanation": latest_v2.get("explanation", "Latest Risk Engine V4 assessment") if latest_v2 else None,
-            "engine": "HYBRID RULE + AI" if latest_v2 else None,
+            "engine": "GEMINI AI" if latest_v2 else None,
         })
         credential_counts = {
             str(status): int(count)
@@ -148,7 +149,13 @@ def risk_chat(payload: RiskChatRequest, request: Request, auth: AuthenticatedUse
         }
         grounded.history = list(grounded.history)
         answer = GeminiRiskChat(api_key, settings.gemini_model).answer(
-            grounded, account_context=account_context
+            grounded,
+            account_context=account_context,
+            tool_executor=RiskChatDatabaseTools(
+                db,
+                user_id=user_id,
+                current_session_id=auth.session.id,
+            ).execute,
         )
     except RiskChatUnavailable as exc:
         raise HTTPException(status_code=503, detail=exc.error_code) from exc
@@ -163,7 +170,7 @@ def risk_chat(payload: RiskChatRequest, request: Request, auth: AuthenticatedUse
     summary="Evaluate a verified login attempt",
     description="Evaluates an existing login attempt. This endpoint never creates a session.",
 )
-def evaluate_risk(payload: RiskEvaluationRequest, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db), auth: AuthenticatedUser = Depends(get_current_auth)) -> RiskEvaluationResponse:
+def evaluate_risk(payload: RiskEvaluationRequest, request: Request, db: Session = Depends(get_db), auth: AuthenticatedUser = Depends(get_current_auth)) -> RiskEvaluationResponse:
     if payload.user_id != auth.user.id:
         raise HTTPException(status_code=404, detail="Login attempt was not found for this user")
     attempt = db.get(LoginAttempt, payload.login_attempt_id)
@@ -191,9 +198,8 @@ def evaluate_risk(payload: RiskEvaluationRequest, request: Request, background_t
     evaluation, _v2_policy, integration = evaluate_login_risk_v2(
         db, user=auth.user, device=device, attempt=attempt, now=now,
         authentication_method="passkey",
+        response_language=request.headers.get("accept-language", "en"),
     )
-    if evaluation["hard_block"]:
-        raise HTTPException(status_code=403, detail="Authentication hard-block rule triggered")
     score = int(evaluation["score"])
     level = {"LOW": "LOW", "GUARDED": "MEDIUM", "HIGH": "MEDIUM", "CRITICAL": "HIGH"}[evaluation["level"]]
     action = {"ALLOW": "ALLOW", "MONITOR": "ALLOW", "STEP_UP": "STEP_UP", "BLOCK": "BLOCK"}[evaluation["effective_decision"]]
@@ -201,10 +207,6 @@ def evaluate_risk(payload: RiskEvaluationRequest, request: Request, background_t
     active_model_id = db.scalar(select(AIModel.id).where(AIModel.status == "active").limit(1))
     active_policy = integration["risk_policy"]
     explanation = str(evaluation["explanation"])
-    if evaluation.get("ai_reasoning"):
-        explanation = f"{explanation} Gemini: {evaluation['ai_reasoning']}"
-    elif evaluation["ai_status"] != "SUCCESS":
-        explanation = f"{explanation} AI status: {evaluation['ai_status']}; deterministic rules continued without AI points."
     from app.services.risk_evidence import finalize_location_baseline
     location_evidence = evaluation.get("location_evidence") or {}
     baseline_updated = finalize_location_baseline(
@@ -227,7 +229,7 @@ def evaluate_risk(payload: RiskEvaluationRequest, request: Request, background_t
         v2_score_fraction=score / 100,
         risk_level=db_risk_level, decision=ACTION_TO_DB[action],
         features=features,
-        explanation={"summary": explanation, "engine": "HYBRID RULE + AI", "risk_engine_v2": evaluation},
+        explanation={"summary": explanation, "engine": "RISK ENGINE V4.1 + GEMINI AI SCORING", "risk_engine_v2": evaluation},
     )
     db.add(assessment)
     db.add(AuditLog(actor_id=auth.user.id, action="risk_engine_v2_evaluated", entity_type="login_attempt", entity_id=str(attempt.id), ip_address=client_ip(request), details={"score": score, "decision": evaluation["decision"], "ai_status": evaluation["ai_status"], "config_version": evaluation["config_version"]}))
@@ -262,9 +264,7 @@ def evaluate_risk(payload: RiskEvaluationRequest, request: Request, background_t
             ), notify_admins=True
         )
     db.commit()
-    from app.services.risk_gemini_background import schedule_gemini_analysis
-    schedule_gemini_analysis(background_tasks, assessment.id, integration.get("gemini_task"))
     return RiskEvaluationResponse(
         score=score, risk_level=level, action=action,
-        explanation=explanation, engine="HYBRID RULE + AI", risk_v2=evaluation,
+        explanation=explanation, engine="RISK ENGINE V4.1 + GEMINI AI SCORING", risk_v2=evaluation,
     )

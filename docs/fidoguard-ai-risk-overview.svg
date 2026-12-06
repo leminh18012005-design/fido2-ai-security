@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
-<title id="title">FidoGuard Risk Engine V4 — Hybrid Rule + AI</title>
-<desc id="desc">Rule-based FidoGuard scoring uses direct awarded points up to 95; Gemini is advisory and contributes 0. Security Gate can block authentication independently without adding risk points.</desc>
+<title id="title">FidoGuard Risk Engine V4.1 — Gemini Primary Scoring</title>
+<desc id="desc">Gemini evaluates observed login evidence using the fixed V4.1 rule catalog and returns the primary score and recommendation. The server validates rules, points, group caps, and score bands. OBSERVE is the default, with independent hard blocks.</desc>
 <defs>
   <linearGradient id="header" x2="1"><stop stop-color="#082c63"/><stop offset=".55" stop-color="#0757a5"/><stop offset="1" stop-color="#0b3471"/></linearGradient>
   <filter id="shadow" x="-.1" y="-.1" width="1.2" height="1.2"><feDropShadow dx="0" dy="4" stdDeviation="7" flood-color="#17365c" flood-opacity=".12"/></filter>
@@ -12,38 +12,38 @@
 <rect x="24" y="22" width="1552" height="108" rx="18" fill="url(#header)"/>
 <path d="M54 50 78 40 102 50v20c0 18-10 30-24 38C64 100 54 88 54 70Z" fill="#fff"/><path d="M78 48 95 55v15c0 12-7 21-17 28Z" fill="#54aaff"/>
 <text x="126" y="76" class="white" font-size="27" font-weight="800">FidoGuard</text><text x="126" y="103" class="white small">HỆ THỐNG ĐÁNH GIÁ RỦI RO ĐĂNG NHẬP</text>
-<line x1="405" y1="44" x2="405" y2="108" stroke="#8ebbe9" stroke-width="2"/><text x="438" y="70" class="white title">RISK ENGINE V4 · HYBRID RULE + AI</text><text x="440" y="102" class="white sub">Cộng trực tiếp điểm luật thực tế, tối đa 95; Gemini chỉ tham khảo, 0 điểm</text>
-<!-- left deterministic column -->
+<line x1="405" y1="44" x2="405" y2="108" stroke="#8ebbe9" stroke-width="2"/><text x="438" y="70" class="white title">RISK ENGINE V4.1 · GEMINI AI PRIMARY</text><text x="440" y="102" class="white sub">Gemini suy luận và chấm điểm theo luật cố định trong hình</text>
+<!-- left rule catalog column -->
 <rect x="24" y="158" width="980" height="536" rx="18" class="card" filter="url(#shadow)"/>
 <path d="M42 158h944a18 18 0 0 1 18 18v58H24v-58a18 18 0 0 1 18-18" fill="#0b4b91"/>
-<circle cx="61" cy="194" r="18" fill="#fff" opacity=".18"/><text x="55" y="201" class="white bold">1</text><text x="92" y="190" class="white heading">LUẬT XÁC ĐỊNH · TỔNG ĐIỂM THỰC TẾ TỐI ĐA 95</text><text x="93" y="216" class="white small">Điểm thực tế phụ thuộc tín hiệu có bằng chứng; mỗi điểm có Rule ID và lý do</text>
+<circle cx="61" cy="194" r="18" fill="#fff" opacity=".18"/><text x="55" y="201" class="white bold">1</text><text x="92" y="190" class="white heading">DANH MỤC LUẬT V4.1 · TỔNG TỐI ĐA 100</text><text x="93" y="216" class="white small">Gemini áp dụng luật từ bằng chứng; backend kiểm tra tính hợp lệ</text>
 <text x="56" y="274" class="muted small bold">NHÓM TÍN HIỆU</text><text x="535" y="274" class="muted small bold">VÍ DỤ LUẬT ĐƯỢC KÍCH HOẠT</text><text x="918" y="274" class="muted small bold">TỐI ĐA</text>
 <rect x="48" y="288" width="932" height="54" rx="10" fill="#f0f5fc"/><text x="66" y="322" class="body bold">Xác thực</text><text x="535" y="322" class="body">Passkey hợp lệ: 0 · chữ ký sai / challenge lỗi: CHẶN CỨNG</text><text x="930" y="322" class="body bold">0</text>
 <rect x="48" y="350" width="932" height="54" rx="10" fill="#fff"/><text x="66" y="384" class="body bold">Thiết bị</text><text x="535" y="384" class="body">DEVICE_002 thiết bị mới: +15 · nhóm có giới hạn</text><text x="930" y="384" class="body bold">20</text>
-<rect x="48" y="412" width="932" height="54" rx="10" fill="#f0f5fc"/><text x="66" y="446" class="body bold">Mạng</text><text x="535" y="446" class="body">Blacklist +25 · Tor +20 · VPN/datacenter +12 · IP mới +5</text><text x="930" y="446" class="body bold">25</text>
+<rect x="48" y="412" width="932" height="54" rx="10" fill="#f0f5fc"/><text x="66" y="446" class="body bold">Mạng</text><text x="535" y="436" class="small">Blacklist +25 · Tor +20 · VPN/datacenter +12</text><text x="535" y="457" class="small">Multi-account +20 · IP mới +5 · tốc độ lỗi +20</text><text x="930" y="446" class="body bold">25</text>
 <rect x="48" y="474" width="932" height="54" rx="10" fill="#fff"/><text x="66" y="508" class="body bold">Vị trí</text><text x="535" y="508" class="body">Vị trí đã tin cậy: 0 · vị trí mới: +15</text><text x="930" y="508" class="body bold">15</text>
-<rect x="48" y="536" width="932" height="54" rx="10" fill="#f0f5fc"/><text x="66" y="570" class="body bold">Hành vi</text><text x="535" y="570" class="body">Cùng IP nhiều tài khoản +20 · lỗi ≥3: +12 · tần suất +6 · lệch giờ +4</text><text x="930" y="570" class="body bold">25</text>
-<rect x="48" y="598" width="932" height="54" rx="10" fill="#fff"/><text x="66" y="632" class="body bold">Tài khoản</text><text x="535" y="632" class="body">Rò rỉ (tham khảo): +10 · vừa khôi phục: +6</text><text x="930" y="632" class="body bold">10</text>
+<rect x="48" y="536" width="932" height="54" rx="10" fill="#f0f5fc"/><text x="66" y="570" class="body bold">Hành vi</text><text x="535" y="570" class="body">Nhiều tài khoản lỗi cùng IP +20 · lỗi ≥3: +12 · tần suất +6 · lệch giờ +4</text><text x="930" y="570" class="body bold">25</text>
+<rect x="48" y="598" width="932" height="54" rx="10" fill="#fff"/><text x="66" y="632" class="body bold">Tài khoản</text><text x="535" y="632" class="body">Tín hiệu rò rỉ: +10 · vừa khôi phục: +6</text><text x="930" y="632" class="body bold">15</text>
 <text x="56" y="677" class="small muted">Rule tương quan loại cộng trùng; mỗi nhóm bị chặn bởi category cap.</text>
 <!-- right Gemini column -->
 <rect x="1022" y="158" width="554" height="536" rx="18" class="card" filter="url(#shadow)"/>
 <path d="M1040 158h518a18 18 0 0 1 18 18v58h-554v-58a18 18 0 0 1 18-18" fill="#6236a1"/>
-<circle cx="1059" cy="194" r="18" fill="#fff" opacity=".18"/><text x="1053" y="201" class="white bold">2</text><text x="1090" y="190" class="white heading">GEMINI ANOMALY</text><text x="1090" y="216" class="white small">Chỉ tham khảo cho quản trị · 0 điểm</text>
-<text x="1056" y="276" class="body bold">Gemini xem gì?</text>
-<text x="1056" y="310" class="body">• Thiết bị đã biết hay mới</text><text x="1056" y="342" class="body">• Số lần đăng nhập thất bại</text><text x="1056" y="374" class="body">• Giờ đăng nhập UTC</text><text x="1056" y="406" class="body">• Thời gian thử thách, IP đã biết, tốc độ lỗi</text>
-<rect x="1050" y="430" width="498" height="104" rx="13" fill="#f4effc" stroke="#d8c9ee"/><text x="1072" y="463" class="body bold">AI không tự cộng điểm hoặc ra quyết định.</text><text x="1072" y="491" class="small">Gemini trả phát hiện, mức độ, evidence ID,</text><text x="1072" y="515" class="small">confidence, khuyến nghị và giải thích ngắn.</text>
-<text x="1056" y="570" class="body bold">NONE · LOW · MEDIUM</text><text x="1056" y="603" class="body bold">HIGH · khuyến nghị tham khảo</text>
-<text x="1056" y="642" class="small muted">AI lỗi, sai schema hoặc thiếu tin cậy → 0 điểm AI; luật vẫn chạy.</text><text x="1056" y="668" class="small muted">Gemini không được phép ALLOW, STEP_UP hay BLOCK.</text>
+<circle cx="1059" cy="194" r="18" fill="#fff" opacity=".18"/><text x="1053" y="201" class="white bold">2</text><text x="1090" y="190" class="white heading">GEMINI AI · PRIMARY SCORE</text><text x="1090" y="216" class="white small">AI phân tích bằng chứng và trả điểm chính</text>
+<text x="1056" y="276" class="body bold">Gemini phân tích bằng chứng nào?</text>
+<text x="1056" y="310" class="body">• Thiết bị đã biết hay mới</text><text x="1056" y="342" class="body">• Số lần đăng nhập thất bại</text><text x="1056" y="374" class="body">• Giờ đăng nhập UTC</text><text x="1056" y="406" class="body">• Mạng, vị trí và độ phủ telemetry</text>
+<rect x="1050" y="430" width="498" height="104" rx="13" fill="#f4effc" stroke="#d8c9ee"/><text x="1072" y="463" class="body bold">Gemini chọn luật và trả điểm / hành động.</text><text x="1072" y="491" class="small">Backend kiểm tra bằng chứng, trọng số, giới hạn</text><text x="1072" y="515" class="small">nhóm và ngưỡng; không tính điểm thay AI.</text>
+<text x="1056" y="570" class="body bold">GEMINI SCORE / 100 · NHÓM · GIẢI THÍCH</text><text x="1056" y="603" class="body bold">AI LỖI → BLOCK · KHÔNG CÓ ĐIỂM DỰ PHÒNG</text>
+<text x="1056" y="642" class="small muted">OBSERVE: band điểm là khuyến nghị.</text><text x="1056" y="668" class="small muted">Security Gate và IP blacklist xác nhận vẫn chặn cứng.</text>
 <!-- direct score and decisions -->
 <rect x="24" y="716" width="1552" height="246" rx="18" fill="#fff" stroke="#c5d3e5" stroke-width="1.5" filter="url(#shadow)"/>
-<text x="56" y="761" class="heading">3 · ĐIỂM THỰC TẾ VÀ QUYẾT ĐỊNH DO BACKEND ÁP DỤNG</text>
-<rect x="52" y="786" width="500" height="70" rx="12" fill="#eaf2ff"/><text x="76" y="816" class="small muted">Điểm luật thực tế sau giới hạn từng nhóm</text><text x="76" y="842" class="body bold">Điểm thật được cộng trực tiếp · tối đa 95</text>
-<text x="570" y="832" font-size="30" font-weight="800" fill="#627894">+</text>
-<rect x="611" y="786" width="330" height="70" rx="12" fill="#f3edfb"/><text x="635" y="816" class="small muted">Gemini anomaly</text><text x="635" y="842" class="body bold">0 điểm</text>
-<text x="960" y="832" font-size="30" font-weight="800" fill="#627894">=</text>
-<rect x="1000" y="786" width="532" height="70" rx="12" fill="#e7f7ef"/><text x="1024" y="816" class="small muted">Điểm rủi ro · Security Gate chặn riêng</text><text x="1024" y="842" class="body bold">Tổng trực tiếp · tối đa 95 điểm</text>
-<rect x="52" y="876" width="480" height="62" rx="12" fill="#e5f6eb"/><text x="72" y="903" class="pill" fill="#146b42">0–29 · ALLOW</text><text x="72" y="925" class="tiny">Đăng nhập được phép</text>
-<rect x="560" y="876" width="480" height="62" rx="12" fill="#fff2d9"/><text x="580" y="903" class="pill" fill="#8b5700">30–64 · STEP_UP</text><text x="580" y="925" class="tiny">Yêu cầu xác minh bổ sung</text>
-<rect x="1068" y="876" width="464" height="62" rx="12" fill="#fde8e9"/><text x="1088" y="903" class="pill" fill="#a12b36">65–95 · BLOCK</text><text x="1088" y="925" class="tiny">Chặn đăng nhập</text>
-<text x="30" y="978" class="tiny muted">Security Gate chặn lỗi xác thực nghiêm trọng độc lập với Risk Score; không cộng điểm cho lỗi xác thực.</text><text x="30" y="996" class="tiny muted">Telemetry chưa có (VPN, uy tín IP, vị trí...) là UNKNOWN, không tự suy đoán. Gemini chỉ tham khảo, 0 điểm; backend quyết định.</text>
+<text x="56" y="761" class="heading">3 · GEMINI CHẤM · BACKEND XÁC MINH · LƯU KẾT QUẢ</text>
+<rect x="52" y="786" width="500" height="70" rx="12" fill="#eaf2ff"/><text x="76" y="816" class="small muted">Gemini chọn Rule ID từ bằng chứng máy chủ</text><text x="76" y="842" class="body bold">AI trả điểm nhóm và tổng điểm · tối đa 100</text>
+<text x="570" y="832" font-size="30" font-weight="800" fill="#627894">→</text>
+<rect x="611" y="786" width="330" height="70" rx="12" fill="#f3edfb"/><text x="635" y="816" class="small muted">Backend kiểm tra điểm AI</text><text x="635" y="842" class="body bold">Bằng chứng · trọng số · band</text>
+<text x="960" y="832" font-size="30" font-weight="800" fill="#627894">→</text>
+<rect x="1000" y="786" width="532" height="70" rx="12" fill="#e7f7ef"/><text x="1024" y="816" class="small muted">Lưu điểm Gemini và kết quả OBSERVE</text><text x="1024" y="842" class="body bold">AI recommendation · outcome thực tế</text>
+<rect x="52" y="876" width="480" height="62" rx="12" fill="#e5f6eb"/><text x="72" y="903" class="pill" fill="#146b42">0–29 · ALLOW</text><text x="72" y="925" class="tiny">Khuyến nghị · thực tế ALLOW*</text>
+<rect x="560" y="876" width="480" height="62" rx="12" fill="#fff2d9"/><text x="580" y="903" class="pill" fill="#8b5700">30–64 · STEP_UP</text><text x="580" y="925" class="tiny">Khuyến nghị · thực tế ALLOW*</text>
+<rect x="1068" y="876" width="464" height="62" rx="12" fill="#fde8e9"/><text x="1088" y="903" class="pill" fill="#a12b36">65–100 · BLOCK</text><text x="1088" y="925" class="tiny">Khuyến nghị · thực tế ALLOW*</text>
+<text x="30" y="978" class="tiny muted">* OBSERVE không thực thi band điểm; WebAuthn Security Gate, tài khoản khóa và IP blacklist xác nhận vẫn BLOCK.</text><text x="30" y="996" class="tiny muted">Telemetry chưa có (VPN, uy tín IP, vị trí...) là UNKNOWN. Gemini chấm; backend chỉ xác minh, không dùng điểm dự phòng.</text>
 </svg>

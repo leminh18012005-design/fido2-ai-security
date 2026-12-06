@@ -42,7 +42,7 @@ def overview(auth: AuthenticatedUser = Depends(get_current_auth), db: Session = 
         risk_history = []
         for attempt, assessment in assessments:
             v2 = (assessment.explanation or {}).get("risk_engine_v2") or {}
-            risk_history.append({"id": str(assessment.id), "score": v2.get("score"), "score_max": v2.get("score_max", RISK_SCORE_MAX), "level": v2.get("level"), "decision": v2.get("effective_decision", v2.get("decision")), "recommended_action": v2.get("recommended_action", v2.get("decision")), "ai_points": 0, "ai_suggested_points": 0, "ai_max_points": 0, "ai_status": "ADMIN_ONLY", "config_version": v2.get("config_version"), "factors": v2.get("factors", []), "signals": v2.get("signals", {}), "created_at": assessment.created_at, "status": attempt.status})
+            risk_history.append({"id": str(assessment.id), "score": v2.get("score"), "score_available": v2.get("score_available") is True, "score_max": v2.get("score_max", RISK_SCORE_MAX), "level": v2.get("level"), "decision": v2.get("effective_decision", v2.get("decision")), "recommended_action": v2.get("recommended_action", v2.get("decision")), "ai_status": v2.get("ai_status", "UNAVAILABLE"), "ai_suggested_score": v2.get("ai_suggested_score"), "ai_suggested_group_scores": v2.get("ai_suggested_group_scores", {}), "ai_suggested_action": v2.get("ai_suggested_action"), "ai_score_source": v2.get("ai_score_source"), "ai_reasoning": v2.get("ai_reasoning"), "config_version": v2.get("config_version"), "factors": v2.get("factors", []), "signals": v2.get("signals", {}), "created_at": assessment.created_at, "status": attempt.status})
         latest_risk = risk_history[0] if risk_history else None
         needs_review = bool(latest_risk and latest_risk["recommended_action"] in {"STEP_UP", "BLOCK"})
         flagged_devices += int(needs_review)
@@ -54,10 +54,25 @@ def overview(auth: AuthenticatedUser = Depends(get_current_auth), db: Session = 
     for attempt, assessment in account_assessments:
         v2 = (assessment.explanation or {}).get("risk_engine_v2") or {}
         user_risk = dict(v2)
-        for key in ("ai_anomaly_detected", "ai_severity", "ai_supporting_evidence_ids", "ai_explanation", "ai_reasoning", "ai_confidence", "ai_recommendation", "ai_signals", "ai_error", "ai_model", "ai_prompt_version"):
-            user_risk.pop(key, None)
-        user_risk.update({"ai_status": "ADMIN_ONLY", "ai_points": 0, "ai_suggested_points": 0, "ai_max_points": 0})
-        recent_risk.append({"id": str(assessment.id), "created_at": assessment.created_at, "method": attempt.method, "status": attempt.status, "score": v2.get("score"), "level": v2.get("level"), "decision": v2.get("effective_decision", v2.get("decision")), "recommended_action": v2.get("recommended_action", v2.get("decision")), "risk_v2": user_risk, "config_version": v2.get("config_version")})
+        user_visible_ai_fields = (
+            "ai_status",
+            "ai_model",
+            "ai_prompt_version",
+            "ai_reasoning",
+            "ai_confidence",
+            "ai_suggested_score",
+            "ai_suggested_group_scores",
+            "ai_suggested_rule_codes",
+            "ai_suggested_action",
+            "ai_score_source",
+        )
+        for key in tuple(user_risk):
+            if key.startswith("ai_") and key not in user_visible_ai_fields:
+                user_risk.pop(key, None)
+        for key in user_visible_ai_fields:
+            if key in v2:
+                user_risk[key] = v2[key]
+        recent_risk.append({"id": str(assessment.id), "created_at": assessment.created_at, "method": attempt.method, "status": attempt.status, "score": v2.get("score"), "score_available": v2.get("score_available") is True, "level": v2.get("level"), "decision": v2.get("effective_decision", v2.get("decision")), "recommended_action": v2.get("recommended_action", v2.get("decision")), "risk_v2": user_risk, "config_version": v2.get("config_version")})
     return {"devices": rows, "active_sessions": active_sessions, "risk_assessment_count": total_assessments, "flagged_devices": flagged_devices, "recent_risk_assessments": recent_risk}
 
 
