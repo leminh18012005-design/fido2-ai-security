@@ -58,6 +58,7 @@ def overview(auth: AuthenticatedUser = Depends(get_current_auth), db: Session = 
             "ai_status",
             "ai_model",
             "ai_prompt_version",
+            "ai_explanation",
             "ai_reasoning",
             "ai_confidence",
             "ai_suggested_score",

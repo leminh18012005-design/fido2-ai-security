@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
+import { Camera, CheckCircle2, Eye, EyeOff, KeyRound, Mail, Save, User } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../api'
-import { errorMessage } from '../utils/security'
+import { Badge, Button, Card } from './ui'
 import { useToast } from '../context/ToastContext'
+import { errorMessage } from '../utils/security'
 
 export function ProfileEditor({
   profile,
@@ -17,15 +19,13 @@ export function ProfileEditor({
   const { pushToast } = useToast()
   const apiBaseUrl = (api.defaults.baseURL ?? '').replace(/\/$/, '')
   const [googleAvailable, setGoogleAvailable] = useState(false)
-  const [securityOpen, setSecurityOpen] = useState(requiresPasswordSetup)
-  const [form, setForm] = useState<Record<string, string>>(() =>
-    Object.fromEntries(['display_name', 'contact_email', 'phone'].map((key) => [key, String(profile[key] ?? '')])),
-  )
+  const [displayName, setDisplayName] = useState(() => String(profile.display_name ?? ''))
   const [preview, setPreview] = useState('')
   const [busy, setBusy] = useState(false)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [newPasswordConfirm, setNewPasswordConfirm] = useState('')
+  const [showPwd, setShowPwd] = useState(false)
 
   useEffect(() => {
     api
@@ -34,19 +34,11 @@ export function ProfileEditor({
       .catch(() => setGoogleAvailable(false))
   }, [])
 
-  useEffect(() => {
-    if (requiresPasswordSetup) setSecurityOpen(true)
-  }, [requiresPasswordSetup])
-
-  async function save(event: React.FormEvent) {
+  async function saveProfile(event: React.FormEvent) {
     event.preventDefault()
     setBusy(true)
     try {
-      await api.patch('/profile', {
-        display_name: form.display_name,
-        contact_email: form.contact_email || null,
-        phone: form.phone || null,
-      })
+      await api.patch('/profile', { display_name: displayName.trim() })
       pushToast(t('pages.profileSaved'), 'success')
     } catch (error) {
       pushToast(errorMessage(error), 'error')
@@ -55,7 +47,7 @@ export function ProfileEditor({
     }
   }
 
-  async function upload(file?: File) {
+  async function uploadAvatar(file?: File) {
     if (!file) return
     const objectUrl = URL.createObjectURL(file)
     setPreview(objectUrl)
@@ -87,7 +79,6 @@ export function ProfileEditor({
       setNewPassword('')
       setNewPasswordConfirm('')
       pushToast(response.data.password_was_set ? t('pages.passwordSetSuccess') : t('pages.passwordChangedSuccess'), 'success')
-      if (response.data.password_was_set) setSecurityOpen(false)
       if (!response.data.requires_password_setup) onPasswordSetupComplete()
     } catch (error) {
       pushToast(errorMessage(error), 'error')
@@ -96,105 +87,130 @@ export function ProfileEditor({
     }
   }
 
+  const avatarSrc = preview || (profile.avatar_url ? `${apiBaseUrl}${String(profile.avatar_url)}` : '')
+  const initials =
+    displayName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() ?? '')
+      .join('') || 'FG'
+
   return (
-    <section className="data-card profile-card">
-      <div className="data-card-heading">{t('pages.profile')}</div>
-      <form className="profile-form" onSubmit={(event) => void save(event)}>
-        <div className="profile-avatar-row">
-          {preview || profile.avatar_url ? (
-            <img className="avatar-preview" src={preview || `${apiBaseUrl}${String(profile.avatar_url)}`} alt={t('pages.avatar')} />
-          ) : (
-            <div className="avatar-preview" aria-label={t('pages.noAvatar')} />
+    <div className="fg-profile-grid">
+      {/* Left Card: Identity, Avatar & Google Link */}
+      <Card delay={0}>
+        <div className="fg-card-head-row">
+          <span className="fg-card-title">{t('dash.account')}</span>
+          {Boolean(profile.google_linked) && (
+            <Badge tone="low" icon={<CheckCircle2 size={12} />}>
+              Google
+            </Badge>
           )}
-          <label>
-            {t('pages.avatar')}
-            <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void upload(event.target.files?.[0])} />
-          </label>
         </div>
-        <fieldset className="profile-group">
-          <legend>{t('pages.accountDetails')}</legend>
-          <label>
-            {t('pages.displayName')}
-            <input
-              value={form.display_name}
-              maxLength={100}
-              onChange={(event) => setForm({ ...form, display_name: event.target.value })}
-              required
-            />
+
+        <form className="fg-form-stack" onSubmit={(e) => void saveProfile(e)}>
+          <div className="fg-profile-avatar-stage">
+            <label className="fg-avatar-upload" title={t('sec.uploadPhoto')}>
+              {avatarSrc ? (
+                <img className="fg-profile-avatar" src={avatarSrc} alt={t('pages.avatar')} />
+              ) : (
+                <span className="fg-profile-avatar fg-avatar-fallback">{initials}</span>
+              )}
+              <span className="fg-avatar-cam">
+                <Camera size={15} />
+              </span>
+              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => void uploadAvatar(e.target.files?.[0])} hidden />
+            </label>
+          </div>
+
+          <label className="fg-field">
+            <span>{t('pages.displayName')}</span>
+            <div className="fg-input-wrap">
+              <input value={displayName} maxLength={100} onChange={(e) => setDisplayName(e.target.value)} required />
+            </div>
           </label>
-          <label>
-            {t('pages.loginEmail')}
-            <input value={String(profile.email ?? '')} disabled />
+
+          <label className="fg-field">
+            <span>{t('pages.loginEmail')}</span>
+            <div className="fg-input-wrap">
+              <input value={String(profile.email ?? '')} disabled />
+              <span className="fg-eye-btn" aria-hidden="true">
+                <Mail size={14} />
+              </span>
+            </div>
           </label>
-          <label>
-            {t('pages.contactEmail')}
-            <input type="email" value={form.contact_email} onChange={(event) => setForm({ ...form, contact_email: event.target.value })} />
-          </label>
-          <label>
-            {t('pages.phone')}
-            <input type="tel" value={form.phone} maxLength={32} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
-          </label>
-        </fieldset>
-        <button className="primary-button compact profile-save" disabled={busy}>
-          {t('pages.saveProfile')}
-        </button>
-      </form>
-      <details
-        id="security"
-        className="security-accordion"
-        open={securityOpen}
-        onToggle={(event) => {
-          const open = (event.currentTarget as HTMLDetailsElement).open
-          if (requiresPasswordSetup && !open) setSecurityOpen(true)
-          else setSecurityOpen(open)
-        }}
-      >
-        <summary>{requiresPasswordSetup ? t('pages.requiredPassword') : t('pages.securityChangePassword')}</summary>
-        <form className="profile-form password-form" onSubmit={(event) => void changePassword(event)}>
+
+          <div className="fg-profile-actions">
+            <Button type="submit" variant="primary" loading={busy} icon={<Save size={15} />}>
+              {t('common.save')}
+            </Button>
+            {googleAvailable && (
+              <Button
+                variant="secondary"
+                disabled={Boolean(profile.google_linked)}
+                icon={<User size={15} />}
+                onClick={() => {
+                  window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/link/start`
+                }}
+              >
+                {profile.google_linked ? t('pages.linked') : t('pages.linkGoogle')}
+              </Button>
+            )}
+          </div>
+        </form>
+      </Card>
+
+      {/* Right Card: Security Password Form */}
+      <Card delay={0.08}>
+        <div className="fg-card-head-row">
+          <span className="fg-card-title">{t('sec.securityPassword')}</span>
+          <KeyRound size={16} className="fg-accent-icon" />
+        </div>
+
+        <form className="fg-form-stack" onSubmit={(e) => void changePassword(e)}>
           {!requiresPasswordSetup && (
-            <label>
-              {t('pages.currentPassword')}
-              <input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required />
+            <label className="fg-field">
+              <span>{t('pages.currentPassword')}</span>
+              <div className="fg-input-wrap">
+                <input type={showPwd ? 'text' : 'password'} autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} required />
+                <button type="button" className="fg-eye-btn" onClick={() => setShowPwd((v) => !v)} aria-label={showPwd ? t('auth.hidePassword') : t('auth.showPassword')}>
+                  {showPwd ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
             </label>
           )}
-          <label>
-            {t('pages.newPassword')}
-            <input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required />
+
+          <label className="fg-field">
+            <span>{t('pages.newPassword')}</span>
+            <input type={showPwd ? 'text' : 'password'} autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
           </label>
-          <label>
-            {t('pages.confirmNewPassword')}
+
+          <label className="fg-field">
+            <span>{t('pages.confirmNewPassword')}</span>
             <input
-              type="password"
+              type={showPwd ? 'text' : 'password'}
               autoComplete="new-password"
               minLength={12}
               maxLength={128}
               value={newPasswordConfirm}
-              onChange={(event) => setNewPasswordConfirm(event.target.value)}
+              onChange={(e) => setNewPasswordConfirm(e.target.value)}
               aria-invalid={Boolean(newPasswordConfirm && newPassword !== newPasswordConfirm)}
               required
             />
           </label>
+
           {newPasswordConfirm && newPassword !== newPasswordConfirm && (
-            <p className="password-hint invalid" role="alert">
+            <p className="fg-inline-error" role="alert">
               {t('pages.passwordsDoNotMatch')}
             </p>
           )}
-          <button className="primary-button compact profile-save" disabled={busy || newPassword !== newPasswordConfirm}>
+
+          <Button type="submit" variant="primary" loading={busy} disabled={!newPassword || newPassword !== newPasswordConfirm} icon={<KeyRound size={15} />}>
             {requiresPasswordSetup ? t('pages.setPassword') : t('pages.updatePassword')}
-          </button>
+          </Button>
         </form>
-      </details>
-      {googleAvailable && (
-        <button
-          className="recovery-link"
-          disabled={Boolean(profile.google_linked)}
-          onClick={() => {
-            window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/link/start`
-          }}
-        >
-          {profile.google_linked ? t('pages.linked') : t('pages.linkGoogle')}
-        </button>
-      )}
-    </section>
+      </Card>
+    </div>
   )
 }

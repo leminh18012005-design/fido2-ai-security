@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react'
 import { startRegistration } from '@simplewebauthn/browser'
-import { Activity, Bell, History, KeyRound, Laptop, LayoutDashboard, ShieldAlert, ShieldCheck, UserCircle } from 'lucide-react'
+import { Activity, Bell, History, KeyRound, LayoutDashboard, ShieldAlert, ShieldCheck, UserCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../api'
 import { AppShell, type NavItem } from '../components/AppShell'
-import { DataTable } from '../components/DataTable'
 import { LockdownModal } from '../components/LockdownModal'
 import { ProfileEditor } from '../components/ProfileEditor'
-import { Button, Card, EmptyState, KpiCard, Modal, RiskGauge, Skeleton, Tabs } from '../components/ui'
+import { Button, Skeleton } from '../components/ui'
 import { NotificationCenterPage } from '../NotificationCenter'
-import { errorMessage, formatRelativeTime } from '../utils/security'
+import { errorMessage } from '../utils/security'
 import { useToast } from '../context/ToastContext'
+import { UserDashboardPage } from './user/UserDashboardPage'
+import { UserSecurityCenterPage } from './user/UserSecurityCenterPage'
+import { UserPasskeysDevicesPage } from './user/UserPasskeysDevicesPage'
+import { UserSessionsPage } from './user/UserSessionsPage'
+import { UserSecurityHistoryPage } from './user/UserSecurityHistoryPage'
 
 export function UserConsole({
   path,
@@ -37,16 +41,11 @@ export function UserConsole({
   const [reload, setReload] = useState(0)
   const [securityOverview, setSecurityOverview] = useState<Record<string, any> | null>(null)
   const [lockdownTarget, setLockdownTarget] = useState<{ id?: string; name?: string } | null>(null)
-  const [renameTarget, setRenameTarget] = useState<{ kind: 'passkey' | 'device'; id: string; name: string } | null>(null)
-  const [renameValue, setRenameValue] = useState('')
   const [credTab, setCredTab] = useState<'passkeys' | 'devices'>(path === '/devices' ? 'devices' : 'passkeys')
-  const [secTab, setSecTab] = useState<'history' | 'alerts'>(path === '/alerts' ? 'alerts' : 'history')
 
   useEffect(() => {
     if (path === '/devices') setCredTab('devices')
     else if (path === '/passkeys') setCredTab('passkeys')
-    if (path === '/alerts') setSecTab('alerts')
-    else if (path === '/security') setSecTab('history')
   }, [path])
 
   useEffect(() => {
@@ -54,13 +53,21 @@ export function UserConsole({
     async function load() {
       setLoading(true)
       try {
-        const profileResponse = await api.get(path === '/profile' ? '/profile' : '/auth/me')
+        const profileResponse = await api.get(path === '/profile' || path === '/dashboard' ? '/profile' : '/auth/me')
         if (alive) setProfile(profileResponse.data)
         if (path === '/notifications') {
           // NotificationCenterPage handles its own loading
         } else if (path === '/dashboard') {
-          const summaryResponse = await api.get('/dashboard')
-          if (alive) setSummary(summaryResponse.data)
+          const [summaryResponse, historyRes, overviewRes] = await Promise.all([
+            api.get('/dashboard'),
+            api.get('/security/login-history'),
+            api.get('/security/overview'),
+          ])
+          if (alive) {
+            setSummary(summaryResponse.data)
+            setHistory(historyRes.data)
+            setSecurityOverview(overviewRes.data)
+          }
         } else if (path === '/passkeys' || path === '/devices') {
           const [passkeyRes, deviceRes] = await Promise.all([api.get('/auth/passkeys'), api.get('/devices')])
           if (alive) {
@@ -74,11 +81,8 @@ export function UserConsole({
           const response = await api.get('/security/overview')
           if (alive) setSecurityOverview(response.data)
         } else if (path === '/security' || path === '/alerts') {
-          const [historyResponse, alertResponse] = await Promise.all([api.get('/security/login-history'), api.get('/security/alerts')])
-          if (alive) {
-            setHistory(historyResponse.data)
-            setData(alertResponse.data)
-          }
+          const historyResponse = await api.get('/security/login-history')
+          if (alive) setHistory(historyResponse.data)
         }
       } catch (error) {
         if (alive) pushToast(errorMessage(error), 'error')
@@ -120,19 +124,6 @@ export function UserConsole({
     }
   }
 
-  async function submitRename(event: React.FormEvent) {
-    event.preventDefault()
-    if (!renameTarget || !renameValue.trim()) return
-    const next = renameValue.trim()
-    const target = renameTarget
-    setRenameTarget(null)
-    if (target.kind === 'passkey') {
-      await doAction(() => api.patch(`/auth/passkeys/${target.id}`, { nickname: next }), t('pages.passkeyNameUpdated'))
-    } else {
-      await doAction(() => api.patch(`/security/devices/${target.id}`, { device_name: next }), t('pages.deviceRenamed'))
-    }
-  }
-
   const titleMap: Record<string, string> = {
     '/dashboard': t('nav.dashboard'),
     '/security-center': t('nav.securityCenter'),
@@ -164,10 +155,6 @@ export function UserConsole({
       <Button variant="primary" icon={<KeyRound size={15} />} onClick={() => void addPasskey()} loading={busy}>
         {t('pages.addPasskey')}
       </Button>
-    ) : path === '/sessions' ? (
-      <Button variant="danger" onClick={() => void doAction(() => api.post('/sessions/logout-all'), t('pages.logoutAll'))} loading={busy}>
-        {t('pages.logoutAll')}
-      </Button>
     ) : undefined
 
   const banner = requiresPasswordSetup ? (
@@ -179,7 +166,7 @@ export function UserConsole({
     </div>
   ) : undefined
 
-  const latestAssessment = securityOverview?.recent_risk_assessments?.find((item: Record<string, any>) => item.risk_v2)
+  const latestAssessment = securityOverview?.recent_risk_assessments?.find((item: Record<string, any>) => item.risk_v2) ?? null
 
   return (
     <AppShell
@@ -191,222 +178,93 @@ export function UserConsole({
       headerAction={headerAction}
       banner={banner}
     >
-      {loading && path !== '/notifications' && <Skeleton variant="kpi" count={4} />}
-
-      {!loading && path === '/dashboard' && summary && (
-        <div className="fg-stack">
-          <div className="fg-kpi-grid">
-            <KpiCard label={t('nav.passkeys')} value={Number(summary.passkeys ?? 0)} icon={<KeyRound size={17} />} tone="emerald" delay={0} />
-            <KpiCard label={t('nav.devices')} value={Number(summary.devices ?? 0)} icon={<Laptop size={17} />} tone="cyan" delay={0.05} />
-            <KpiCard label={t('pages.activeSessionsMetric')} value={Number(summary.active_sessions ?? 0)} icon={<Activity size={17} />} tone="violet" delay={0.1} />
-            <KpiCard label={t('ui.unreadAlerts')} value={Number(summary.unread_alerts ?? 0)} icon={<Bell size={17} />} tone="amber" delay={0.15} />
-          </div>
-          <Card>
-            <div className="fg-card-title">{t('pages.accountDetails')}</div>
-            <div className="profile-row">
-              <span>{t('ui.accountUsername')}</span>
-              <b>{String(profile?.username ?? '—')}</b>
-            </div>
-            <div className="profile-row">
-              <span>{t('ui.email')}</span>
-              <b>{String(profile?.email ?? '—')}</b>
-            </div>
-            <div className="profile-row">
-              <span>{t('ui.lastLogin')}</span>
-              <b>{formatRelativeTime(summary.last_successful_login)}</b>
-            </div>
-          </Card>
-        </div>
-      )}
-
-      {!loading && path === '/profile' && profile && (
-        <ProfileEditor profile={profile} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={onPasswordSetupComplete} />
-      )}
-
-      {!loading && (path === '/passkeys' || path === '/devices') && (
-        <div className="fg-stack">
-          <Tabs
-            items={[
-              { id: 'passkeys', label: t('nav.passkeys'), icon: <KeyRound size={14} />, badge: data.length },
-              { id: 'devices', label: t('nav.devices'), icon: <Laptop size={14} />, badge: devices.length },
-            ]}
-            activeId={credTab}
-            onChange={(id) => setCredTab(id as 'passkeys' | 'devices')}
-          />
-          {credTab === 'passkeys' ? (
-            <DataTable
-              rows={data}
-              columns={['nickname', 'device', 'device_type', 'status', 'last_used_at']}
-              renderActions={(row) => (
-                <>
-                  <button
-                    className="table-action"
-                    onClick={() => {
-                      const current = String(row.nickname ?? 'Passkey')
-                      setRenameValue(current)
-                      setRenameTarget({ kind: 'passkey', id: String(row.id), name: current })
-                    }}
-                  >
-                    {t('pages.rename')}
-                  </button>
-                  <button
-                    className="table-action danger-text"
-                    disabled={row.status !== 'active'}
-                    onClick={() => void doAction(() => api.delete(`/auth/passkeys/${String(row.id)}`), t('pages.passkeyRevoked'))}
-                  >
-                    {t('pages.revoke')}
-                  </button>
-                </>
-              )}
-            />
-          ) : (
-            <DataTable
-              rows={devices}
-              columns={['device_name', 'os', 'browser', 'last_ip', 'last_seen_at', 'login_count']}
-              renderActions={(row) => (
-                <button
-                  className="table-action"
-                  onClick={() => {
-                    const current = String(row.device_name ?? row.name ?? t('pages.deviceFallback'))
-                    setRenameValue(current)
-                    setRenameTarget({ kind: 'device', id: String(row.id), name: current })
-                  }}
-                >
-                  {t('pages.rename')}
-                </button>
-              )}
-            />
-          )}
-        </div>
-      )}
-
-      {!loading && path === '/security-center' && securityOverview && (
-        <div className="fg-stack">
-          <div className="fg-kpi-grid">
-            <KpiCard label={t('pages.recognizedDevices')} value={securityOverview.devices.length} icon={<Laptop size={17} />} tone="cyan" />
-            <KpiCard label={t('pages.activeSessionsMetric')} value={Number(securityOverview.active_sessions ?? 0)} icon={<Activity size={17} />} tone="emerald" />
-            <KpiCard label={t('pages.suspiciousDevices')} value={Number(securityOverview.flagged_devices ?? 0)} icon={<ShieldAlert size={17} />} tone="amber" />
-            <KpiCard label={t('pages.riskAssessmentCount')} value={Number(securityOverview.risk_assessment_count ?? 0)} icon={<ShieldCheck size={17} />} tone="violet" />
-          </div>
-          <Card>
-            {latestAssessment ? (
-              <div className="fg-center-row">
-                <RiskGauge
-                  score={latestAssessment.risk_v2?.score_available ? Number(latestAssessment.score) : null}
-                  max={Number(latestAssessment.risk_v2?.score_max ?? 100)}
-                  level={String(latestAssessment.level)}
-                  label={t(`pages.riskDecision_${String(latestAssessment.decision ?? 'ALLOW').toUpperCase()}`)}
-                />
-              </div>
-            ) : (
-              <EmptyState title={t('pages.noData')} />
-            )}
-          </Card>
-          {securityOverview.devices.length === 0 ? (
-            <EmptyState title={t('pages.noDevices')} />
-          ) : (
-            <div className="security-device-grid">
-              {securityOverview.devices.map((device: Record<string, any>) => (
-                <Card key={String(device.id)} hover>
-                  <div className="security-device-heading">
-                    <h2>{device.name || t('pages.deviceFallback')}</h2>
-                    <div className="security-action-row">
-                      <button
-                        className="table-action"
-                        onClick={() => {
-                          const current = device.name || t('pages.deviceFallback')
-                          setRenameValue(current)
-                          setRenameTarget({ kind: 'device', id: String(device.id), name: current })
-                        }}
-                      >
-                        {t('pages.renameDevice')}
-                      </button>
-                      <button className="table-action danger-text" onClick={() => setLockdownTarget({ id: device.id, name: device.name || t('pages.deviceFallback') })}>
-                        {t('pages.emergencyLockdown')}
-                      </button>
-                    </div>
-                  </div>
-                </Card>
-              ))}
-            </div>
-          )}
-          {lockdownTarget && (
-            <LockdownModal
-              device={lockdownTarget}
-              onClose={() => setLockdownTarget(null)}
-              onComplete={(reauth) => {
-                setLockdownTarget(null)
-                if (reauth) {
-                  sessionStorage.removeItem('session_token')
-                  sessionStorage.removeItem('session_id')
-                  window.location.href = '/login'
-                } else {
-                  setReload((v) => v + 1)
-                }
-              }}
-            />
-          )}
-        </div>
-      )}
-
-      {!loading && path === '/sessions' && (
-        <DataTable
-          rows={data}
-          columns={['ip_address', 'risk_level', 'last_active_at', 'active', 'current']}
-          renderActions={(row) => (
-            <button className="table-action danger-text" disabled={!row.active} onClick={() => void doAction(() => api.delete(`/sessions/${String(row.id)}`), t('ui.sessionRevoked'))}>
-              {t('pages.revoke')}
-            </button>
-          )}
+      {path === '/dashboard' && (
+        <UserDashboardPage
+          loading={loading}
+          busy={busy}
+          summary={summary}
+          profile={profile}
+          history={history}
+          latestAssessment={latestAssessment}
+          onNavigate={onNavigate}
+          onAddPasskey={addPasskey}
+          onLockdown={() => setLockdownTarget({ name: t('pages.entireAccount') })}
+          onLogoutAll={() => doAction(() => api.post('/sessions/logout-all'), t('pages.logoutAll'))}
         />
       )}
 
-      {!loading && (path === '/security' || path === '/alerts') && (
-        <div className="fg-stack">
-          <Tabs
-            items={[
-              { id: 'history', label: t('ui.loginHistory'), icon: <History size={14} />, badge: history.length },
-              { id: 'alerts', label: t('ui.securityAlerts'), icon: <Bell size={14} />, badge: data.length },
-            ]}
-            activeId={secTab}
-            onChange={(id) => setSecTab(id as 'history' | 'alerts')}
-          />
-          {secTab === 'history' ? (
-            <DataTable rows={history} columns={['created_at', 'ip_address', 'city', 'method', 'status', 'score', 'risk_level', 'decision']} userLoginHistory />
-          ) : (
-            <DataTable
-              rows={data}
-              columns={['type', 'severity', 'message', 'created_at', 'is_read']}
-              renderActions={(row) =>
-                row.is_read ? null : (
-                  <button className="table-action" onClick={() => void doAction(() => api.patch(`/security/alerts/${String(row.id)}/read`), t('ui.alertRead'))}>
-                    {t('ui.markRead')}
-                  </button>
-                )
-              }
-            />
-          )}
-        </div>
+      {path === '/security-center' && (
+        <UserSecurityCenterPage
+          loading={loading}
+          busy={busy}
+          overview={securityOverview}
+          onRenameDevice={async (id, nextName) => {
+            await doAction(() => api.patch(`/security/devices/${id}`, { device_name: nextName }), t('pages.deviceRenamed'))
+          }}
+          onLockdownDevice={(device) => setLockdownTarget(device)}
+        />
       )}
+
+      {(path === '/passkeys' || path === '/devices') && (
+        <UserPasskeysDevicesPage
+          loading={loading}
+          busy={busy}
+          activeTab={credTab}
+          onTabChange={setCredTab}
+          passkeys={data}
+          devices={devices}
+          onRenamePasskey={async (id, name) => {
+            await doAction(() => api.patch(`/auth/passkeys/${id}`, { nickname: name }), t('pages.passkeyNameUpdated'))
+          }}
+          onRevokePasskey={async (id) => {
+            await doAction(() => api.delete(`/auth/passkeys/${id}`), t('pages.passkeyRevoked'))
+          }}
+          onRenameDevice={async (id, name) => {
+            await doAction(() => api.patch(`/security/devices/${id}`, { device_name: name }), t('pages.deviceRenamed'))
+          }}
+          onRevokeDevice={async (id) => {
+            await doAction(() => api.delete(`/devices/${id}`), t('ui.sessionRevoked'))
+          }}
+        />
+      )}
+
+      {path === '/sessions' && (
+        <UserSessionsPage
+          loading={loading}
+          busy={busy}
+          sessions={data}
+          onRevoke={(id) => doAction(() => api.delete(`/sessions/${id}`), t('ui.sessionRevoked'))}
+          onLogoutAll={() => doAction(() => api.post('/sessions/logout-all'), t('pages.logoutAll'))}
+        />
+      )}
+
+      {(path === '/security' || path === '/alerts') && <UserSecurityHistoryPage loading={loading} history={history} />}
 
       {path === '/notifications' && <NotificationCenterPage admin={false} />}
 
-      <Modal open={Boolean(renameTarget)} onClose={() => setRenameTarget(null)} title={t('pages.rename')} maxWidth={400}>
-        <form className="fg-form-stack" onSubmit={(e) => void submitRename(e)}>
-          <label className="fg-field">
-            <span>{renameTarget?.kind === 'passkey' ? t('pages.passkeyNamePrompt') : t('pages.deviceNamePrompt')}</span>
-            <input value={renameValue} onChange={(e) => setRenameValue(e.target.value)} maxLength={100} required autoFocus />
-          </label>
-          <div className="fg-modal-actions">
-            <Button variant="ghost" onClick={() => setRenameTarget(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" variant="primary" loading={busy} disabled={!renameValue.trim()}>
-              {t('common.save')}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+      {path === '/profile' &&
+        (loading || !profile ? (
+          <Skeleton variant="card" count={2} />
+        ) : (
+          <ProfileEditor profile={profile} requiresPasswordSetup={requiresPasswordSetup} onPasswordSetupComplete={onPasswordSetupComplete} />
+        ))}
+
+      {lockdownTarget && (
+        <LockdownModal
+          device={lockdownTarget}
+          onClose={() => setLockdownTarget(null)}
+          onComplete={(reauth) => {
+            setLockdownTarget(null)
+            if (reauth) {
+              sessionStorage.removeItem('session_token')
+              sessionStorage.removeItem('session_id')
+              window.location.href = '/login'
+            } else {
+              setReload((v) => v + 1)
+            }
+          }}
+        />
+      )}
     </AppShell>
   )
 }

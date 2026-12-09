@@ -1,13 +1,33 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import axios from 'axios'
+import { AnimatePresence, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'framer-motion'
+import {
+  Ban,
+  CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  Fingerprint,
+  KeyRound,
+  Lock,
+  LogOut,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  UserPlus,
+  LogIn,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../api'
 import LanguageSwitcher from '../LanguageSwitcher'
 import { ThemeSwitcher } from '../components/ThemeSwitcher'
-import type { FailedLoginRiskResult, RiskChatContext, RiskResult } from '../types'
-import { errorMessage, localizeRuntimeMessage, toRiskChatContext } from '../utils/security'
+import { Badge, Button, RiskGauge, Tabs } from '../components/ui'
 import { useToast } from '../context/ToastContext'
+import type { FailedLoginRiskResult, RiskChatContext, RiskResult } from '../types'
+import { errorMessage, localizeRuntimeMessage, normalizeRiskTone, toRiskChatContext } from '../utils/security'
+
+type AuthMethod = 'passkey' | 'password' | 'google'
 
 type PublicAuthPageProps = {
   googleAvailable: boolean
@@ -20,9 +40,16 @@ type PublicAuthPageProps = {
   onLogout: () => Promise<void>
 }
 
+function GoogleMark() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.3 14.6 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z" />
+    </svg>
+  )
+}
+
 export function PublicAuthPage({
   googleAvailable,
-  riskEngine,
   activeSession,
   onSessionChange,
   onRequiresPasswordSetup,
@@ -30,10 +57,12 @@ export function PublicAuthPage({
   onNavigate,
   onLogout,
 }: PublicAuthPageProps) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { pushToast } = useToast()
+  const reduced = useReducedMotion()
+
   const [mode, setMode] = useState<'login' | 'register'>('login')
-  const [method, setMethod] = useState<'passkey' | 'password'>('password')
+  const [method, setMethod] = useState<AuthMethod>('passkey')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -47,6 +76,26 @@ export function PublicAuthPage({
   const [failedLoginRisk, setFailedLoginRisk] = useState<FailedLoginRiskResult | null>(null)
   const [passkeyGateFailure, setPasskeyGateFailure] = useState('')
   const [busy, setBusy] = useState(false)
+
+  // Subtle mouse parallax for hero artwork
+  const mx = useMotionValue(0)
+  const my = useMotionValue(0)
+  const sx = useSpring(mx, { stiffness: 120, damping: 20 })
+  const sy = useSpring(my, { stiffness: 120, damping: 20 })
+  const imgX = useTransform(sx, [-0.5, 0.5], [-14, 14])
+  const imgY = useTransform(sy, [-0.5, 0.5], [-10, 10])
+
+  function handleHeroMove(event: React.PointerEvent<HTMLElement>) {
+    if (reduced) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    mx.set((event.clientX - rect.left) / rect.width - 0.5)
+    my.set((event.clientY - rect.top) / rect.height - 0.5)
+  }
+
+  function resetHeroMove() {
+    mx.set(0)
+    my.set(0)
+  }
 
   function passkeyEnvironmentError(): string | null {
     if (!window.isSecureContext) return t('ui.passkeysRequireHttps')
@@ -132,7 +181,7 @@ export function PublicAuthPage({
             })
           }
         } catch {
-          // Handled via main error toast below
+          // Handled via main toast
         }
       }
       pushToast(errorMessage(error), 'error')
@@ -156,6 +205,7 @@ export function PublicAuthPage({
   async function submitPassword() {
     const registering = mode === 'register'
     setBusy(true)
+    setResult(null)
     try {
       const response = registering
         ? await api.post('/auth/password/register', { username, email, display_name: displayName, password, confirm_password: confirmPassword })
@@ -165,7 +215,7 @@ export function PublicAuthPage({
         setMode('login')
         setPassword('')
         setConfirmPassword('')
-        pushToast(t('auth.createAccount'), 'success')
+        pushToast(t('authShort.success'), 'success')
         return
       }
       if (data.score !== undefined && data.risk_level) {
@@ -196,7 +246,7 @@ export function PublicAuthPage({
       sessionStorage.setItem('session_id', data.session_id)
       onSessionChange(data.session_id)
       onRequiresPasswordSetup(Boolean(data.requires_password_setup))
-      pushToast(t('pages.success'), 'success')
+      pushToast(t('authShort.success'), 'success')
       onNavigate(data.requires_password_setup ? '/profile' : data.role === 'admin' ? '/admin/dashboard' : '/dashboard')
     } catch (error) {
       pushToast(errorMessage(error), 'error')
@@ -217,7 +267,7 @@ export function PublicAuthPage({
       const needsSetup = Boolean(response.data.requires_password_setup)
       onRequiresPasswordSetup(needsSetup)
       setStepUpId('')
-      pushToast(localizeRuntimeMessage('Additional verification complete. Session created.'), 'success')
+      pushToast(t('authShort.success'), 'success')
       onNavigate(needsSetup ? (response.data.role === 'admin' ? '/admin/profile' : '/profile') : response.data.role === 'admin' ? '/admin/dashboard' : '/dashboard')
     } catch (error) {
       pushToast(errorMessage(error), 'error')
@@ -226,238 +276,379 @@ export function PublicAuthPage({
     }
   }
 
-  const riskClass = result?.risk_level.toLowerCase() ?? ''
+  const methods: { id: AuthMethod; label: string; icon: ReactNode; disabled?: boolean }[] = [
+    { id: 'passkey', label: t('authShort.passkey'), icon: <Fingerprint size={22} /> },
+    { id: 'password', label: t('authShort.password'), icon: <Lock size={22} /> },
+    { id: 'google', label: t('authShort.google'), icon: <GoogleMark />, disabled: !googleAvailable },
+  ]
+
+  const formDisabled =
+    busy ||
+    (method === 'password'
+      ? !username || !password || (mode === 'register' && (!email || !displayName || !confirmPassword))
+      : mode === 'login'
+        ? !username
+        : !username || !email || !displayName)
+
+  const actionIcon = (action: RiskResult['action']) => {
+    if (action === 'ALLOW') return <CheckCircle2 size={14} />
+    if (action === 'STEP_UP') return <ShieldAlert size={14} />
+    return <Ban size={14} />
+  }
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <a className="brand" href="#home" aria-label={t('ui.securityHome')}>
-          <span className="brand-mark">F</span>
-          <span>
-            FIDO<span className="brand-muted">GUARD</span>
+    <div className="fg-pub-shell">
+      <div className="fg-ambient-bg" aria-hidden="true">
+        <img src="/images/dashboard-mesh.webp" alt="" className="fg-ambient-mesh" />
+        <div className="fg-ambient-orb fg-ambient-orb-1" />
+        <div className="fg-ambient-orb fg-ambient-orb-2" />
+      </div>
+
+      <header className="fg-topbar">
+        <a className="fg-brand" href="#home" aria-label={t('ui.securityHome')}>
+          <span className="fg-brand-mark">
+            <Shield size={16} />
+          </span>
+          <span className="fg-brand-text">
+            FIDO<span>GUARD</span>
           </span>
         </a>
-        <div className="topbar-right">
+        <div className="fg-topbar-right">
           <LanguageSwitcher />
           <ThemeSwitcher />
           {activeSession && (
-            <button className="quiet-button" onClick={() => void onLogout()} disabled={busy}>
-              {t('common.signOut')}
+            <button type="button" className="fg-icon-pill" onClick={() => void onLogout()} disabled={busy} title={t('common.signOut')}>
+              <LogOut size={15} />
             </button>
           )}
         </div>
       </header>
 
-      <main className="layout" id="home">
-        <section className="hero-column">
-          <img src="/images/hero-login.webp" alt="" className="fg-hero-preview" />
-          <h1>
-            {t('pages.hero')}
-            <br />
-            <span>{t('pages.trustedIdentity')}</span>
-          </h1>
+      <main className="fg-login-grid" id="home">
+        {/* Left Hero Visual Column (hidden on mobile) */}
+        <section className="fg-login-hero" onPointerMove={handleHeroMove} onPointerLeave={resetHeroMove} aria-hidden="true">
+          <div className="fg-hero-frame">
+            <motion.img
+              src="/images/hero-login.webp"
+              alt=""
+              className="fg-hero-bg-img"
+              style={reduced ? undefined : { x: imgX, y: imgY, scale: 1.06 }}
+            />
+            <div className="fg-hero-gradient" />
+            <div className="fg-hero-grid" />
+            <div className="fg-hero-particles">
+              <span />
+              <span />
+              <span />
+              <span />
+              <span />
+            </div>
+
+            <motion.div
+              className="fg-hero-float fg-hero-float-1"
+              animate={reduced ? undefined : { y: [0, -10, 0] }}
+              transition={reduced ? undefined : { duration: 4.4, repeat: Infinity, ease: 'easeInOut' }}
+            >
+              <ShieldCheck size={20} />
+            </motion.div>
+
+            <motion.div
+              className="fg-hero-float fg-hero-float-2"
+              animate={reduced ? undefined : { y: [0, 9, 0] }}
+              transition={reduced ? undefined : { duration: 5.2, repeat: Infinity, ease: 'easeInOut', delay: 0.6 }}
+            >
+              <KeyRound size={20} />
+            </motion.div>
+
+            <motion.div
+              className="fg-hero-float fg-hero-float-3"
+              animate={reduced ? undefined : { y: [0, -8, 0] }}
+              transition={reduced ? undefined : { duration: 4.8, repeat: Infinity, ease: 'easeInOut', delay: 1.2 }}
+            >
+              <Fingerprint size={22} />
+            </motion.div>
+          </div>
         </section>
 
-        <section className="auth-column">
-          <div className="auth-card">
-            <div className="card-heading">
-              <div>
-                <h2>{mode === 'login' ? t('auth.signIn') : t('auth.register')}</h2>
-              </div>
-              <div className="shield-icon">✳</div>
+        {/* Right Auth Card Column */}
+        <section className="fg-login-card-col">
+          <motion.div
+            className="fg-auth-glass-card"
+            initial={reduced ? false : { opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, ease: 'easeOut' }}
+          >
+            <div className="fg-auth-brand-row">
+              <span className="fg-brand-mark">
+                <Shield size={18} />
+              </span>
+              <strong>FIDO GUARD</strong>
             </div>
-            <div className="mode-tabs" role="tablist" aria-label={t('auth.method')}>
-              <button className={mode === 'login' ? 'selected' : ''} onClick={() => setMode('login')} role="tab" aria-selected={mode === 'login'}>
-                {t('auth.signIn')}
-              </button>
-              <button className={mode === 'register' ? 'selected' : ''} onClick={() => setMode('register')} role="tab" aria-selected={mode === 'register'}>
-                {t('auth.register')}
-              </button>
-            </div>
-            <div className="mode-tabs" role="tablist" aria-label={t('auth.method')}>
-              <button className={method === 'password' ? 'selected' : ''} onClick={() => setMethod('password')} role="tab" aria-selected={method === 'password'}>
-                {t('auth.password')}
-              </button>
-              <button className={method === 'passkey' ? 'selected' : ''} onClick={() => setMethod('passkey')} role="tab" aria-selected={method === 'passkey'}>
-                {t('auth.passkey')}
-              </button>
-            </div>
-            <form
-              className="auth-form"
-              onSubmit={(event) => {
-                event.preventDefault()
-                void (method === 'password' ? submitPassword() : mode === 'login' ? loginWithPasskey() : registerPasskey())
+
+            <Tabs
+              className="fg-auth-mode-tabs"
+              items={[
+                { id: 'login', label: t('auth.signIn'), icon: <LogIn size={14} /> },
+                { id: 'register', label: t('auth.register'), icon: <UserPlus size={14} /> },
+              ]}
+              activeId={mode}
+              onChange={(id) => {
+                setMode(id as 'login' | 'register')
+                setResult(null)
               }}
-            >
-              <label htmlFor="username">{mode === 'login' ? t('auth.usernameEmail') : t('auth.username')}</label>
-              <input
-                id="username"
-                autoComplete="username webauthn"
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-                placeholder={mode === 'login' ? t('auth.enterUsername') : 'minh.nguyen'}
-                required
-              />
-              {mode === 'register' && (
-                <>
-                  <label htmlFor="email">{t('auth.email')}</label>
-                  <input id="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required />
-                  <label htmlFor="displayName">{t('auth.displayName')}</label>
-                  <input id="displayName" autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} required />
-                </>
-              )}
-              {method === 'password' && (
-                <>
-                  <label htmlFor="password">{t('auth.password')}</label>
-                  <input
-                    id="password"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    minLength={mode === 'register' ? 12 : 1}
-                    maxLength={128}
-                    required
-                  />
-                  <button type="button" className="recovery-link" aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}>
-                    {showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
-                  </button>
-                  {mode === 'register' && (
-                    <>
-                      <label htmlFor="confirmPassword">{t('auth.confirmPassword')}</label>
-                      <input
-                        id="confirmPassword"
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        value={confirmPassword}
-                        onChange={(event) => setConfirmPassword(event.target.value)}
-                        minLength={12}
-                        maxLength={128}
-                        required
+            />
+
+            <div className="fg-method-grid" role="tablist" aria-label={t('auth.method')}>
+              {methods.map((item) => {
+                const active = method === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    disabled={item.disabled}
+                    onClick={() => setMethod(item.id)}
+                    className={`fg-method-tile ${active ? 'is-active' : ''}`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="fg-auth-method-pill"
+                        className="fg-method-pill"
+                        transition={{ duration: reduced ? 0 : 0.24, ease: 'easeOut' }}
                       />
+                    )}
+                    <span className="fg-method-icon">{item.icon}</span>
+                    <span className="fg-method-label">{item.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <AnimatePresence mode="wait">
+              {method === 'google' ? (
+                <motion.div
+                  key="google"
+                  initial={reduced ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={reduced ? undefined : { opacity: 0, y: -8 }}
+                  transition={{ duration: 0.2 }}
+                  className="fg-google-stage"
+                >
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    disabled={!googleAvailable || busy}
+                    icon={<GoogleMark />}
+                    onClick={() => {
+                      window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/start`
+                    }}
+                  >
+                    {t('authShort.google')}
+                  </Button>
+                </motion.div>
+              ) : (
+                <motion.form
+                  key={`${mode}-${method}`}
+                  initial={reduced ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={reduced ? undefined : { opacity: 0, y: -8 }}
+                  transition={{ duration: 0.2 }}
+                  className="fg-form-stack"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void (method === 'password' ? submitPassword() : mode === 'login' ? loginWithPasskey() : registerPasskey())
+                  }}
+                >
+                  <label className="fg-field">
+                    <span>{t('auth.username')}</span>
+                    <input
+                      autoComplete="username webauthn"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder={mode === 'login' ? t('auth.usernameEmail') : 'minh.nguyen'}
+                      required
+                    />
+                  </label>
+
+                  {mode === 'register' && (
+                    <div className="fg-field-pair">
+                      <label className="fg-field">
+                        <span>{t('auth.email')}</span>
+                        <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@mail.com" required />
+                      </label>
+                      <label className="fg-field">
+                        <span>{t('auth.displayName')}</span>
+                        <input autoComplete="name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
+                      </label>
+                    </div>
+                  )}
+
+                  {method === 'password' && (
+                    <>
+                      <label className="fg-field">
+                        <span>{t('auth.password')}</span>
+                        <div className="fg-input-wrap">
+                          <input
+                            type={showPassword ? 'text' : 'password'}
+                            autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            minLength={mode === 'register' ? 12 : 1}
+                            maxLength={128}
+                            required
+                          />
+                          <button
+                            type="button"
+                            className="fg-eye-btn"
+                            aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
+                            onClick={() => setShowPassword((s) => !s)}
+                          >
+                            {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                          </button>
+                        </div>
+                      </label>
+
+                      {mode === 'register' && (
+                        <label className="fg-field">
+                          <span>{t('auth.confirmPassword')}</span>
+                          <input
+                            type={showPassword ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            minLength={12}
+                            maxLength={128}
+                            required
+                          />
+                        </label>
+                      )}
                     </>
                   )}
-                </>
+
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="lg"
+                    loading={busy}
+                    disabled={formDisabled}
+                    icon={method === 'passkey' ? <Fingerprint size={17} /> : <Lock size={16} />}
+                  >
+                    {mode === 'login' ? t('auth.signIn') : t('auth.register')}
+                  </Button>
+                </motion.form>
               )}
-              <button
-                className="primary-button"
-                type="submit"
-                disabled={
-                  busy ||
-                  (method === 'password'
-                    ? !username || !password || (mode === 'register' && (!email || !displayName || !confirmPassword))
-                    : mode === 'login'
-                      ? !username
-                      : !username || !email || !displayName)
-                }
-              >
-                <span>
-                  {busy
-                    ? t('auth.pleaseWait')
-                    : method === 'password'
-                      ? mode === 'login'
-                        ? t('auth.signIn')
-                        : t('auth.createPasswordAccount')
-                      : mode === 'login'
-                        ? t('auth.continuePasskey')
-                        : t('auth.createPasskey')}
-                </span>
-                <span aria-hidden="true">↗</span>
-              </button>
-            </form>
-            {googleAvailable && (
-              <button
-                className="recovery-link"
-                type="button"
-                onClick={() => {
-                  window.location.href = `${import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'}/auth/google/start`
-                }}
-              >
-                {t('pages.google')}
-              </button>
-            )}
-            {passkeyGateFailure && (
-              <section className="risk-panel high login-risk-panel" role="alert">
-                <div className="risk-topline">
-                  <span>{t('pages.securityGateBlocked')}</span>
-                  <span className="risk-level">{t('pages.riskDecision_BLOCK')}</span>
-                </div>
-                <p>{passkeyGateFailure}</p>
-              </section>
-            )}
-            {failedLoginRisk && (
-              <section className="risk-panel high login-risk-panel" role="status">
-                <div className="risk-topline">
-                  <span>{t('ui.riskAssessment')}</span>
-                  <span className="risk-level">{t('pages.riskDecision_BLOCK')}</span>
-                </div>
-                <div className="risk-score-row">
-                  <strong>
-                    {failedLoginRisk.score_available ? (
-                      <>
-                        {failedLoginRisk.score}
-                        <small>/{failedLoginRisk.score_max}</small>
-                      </>
-                    ) : (
-                      '—'
-                    )}
-                  </strong>
-                  <div>
-                    <b>{i18n.language.startsWith('vi') ? `Lỗi: ${failedLoginRisk.failed_attempts_window}` : `Failed: ${failedLoginRisk.failed_attempts_window}`}</b>
-                  </div>
-                </div>
-              </section>
-            )}
+            </AnimatePresence>
+
+            {/* One-time recovery code generated on Passkey registration */}
             {recoveryCode && (
-              <div className="recovery-code-note">
-                <b>{t('pages.saveRecovery')}</b>
+              <motion.div
+                className="fg-code-pill"
+                initial={reduced ? false : { opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+              >
                 <code>{recoveryCode}</code>
-                <button type="button" className="recovery-link" onClick={() => setRecoveryCode('')}>
-                  {t('pages.savedHide')}
+                <button
+                  type="button"
+                  aria-label={t('authShort.copied')}
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(recoveryCode)
+                    pushToast(t('authShort.copied'), 'info')
+                  }}
+                >
+                  <Copy size={14} />
                 </button>
-              </div>
+              </motion.div>
             )}
+
+            {/* Risk Assessment Card */}
+            <AnimatePresence>
+              {result && (
+                <motion.section
+                  key="risk-result"
+                  initial={reduced ? false : { opacity: 0, y: 10, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={reduced ? undefined : { opacity: 0, scale: 0.95 }}
+                  transition={{ duration: 0.28, ease: 'easeOut' }}
+                  className={`fg-auth-risk-box fg-auth-risk-${normalizeRiskTone(result.risk_level)}`}
+                >
+                  <RiskGauge
+                    score={result.risk_v2?.score_available === true ? result.score : null}
+                    max={result.risk_v2?.score_max ?? 100}
+                    level={result.risk_level}
+                    size={150}
+                  />
+                  <div className="fg-auth-risk-badges">
+                    <Badge tone={normalizeRiskTone(result.risk_level)}>
+                      {t(`pages.riskLevel_${result.risk_level.toLowerCase()}`, { defaultValue: result.risk_level })}
+                    </Badge>
+                    <Badge
+                      tone={result.action === 'ALLOW' ? 'low' : result.action === 'STEP_UP' ? 'guarded' : 'critical'}
+                      icon={actionIcon(result.action)}
+                    >
+                      {t(`pages.riskDecision_${result.action}`)}
+                    </Badge>
+                  </div>
+                  {(result.explanation || result.message) && (
+                    <p className="fg-one-line">{result.explanation ?? localizeRuntimeMessage(result.message)}</p>
+                  )}
+                  {result.action === 'STEP_UP' && result.step_up_challenge_id && result.step_up_options && (
+                    <Button variant="primary" size="md" loading={busy} onClick={() => void verifyPasskeyStepUp()} icon={<Fingerprint size={15} />}>
+                      {t('ui.verifyWithPasskey')}
+                    </Button>
+                  )}
+                </motion.section>
+              )}
+
+              {failedLoginRisk && (
+                <motion.section
+                  key="failed-risk"
+                  initial={reduced ? false : { opacity: 0, y: 10, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  className="fg-auth-risk-box fg-auth-risk-critical"
+                >
+                  <RiskGauge score={failedLoginRisk.score_available ? failedLoginRisk.score : null} max={failedLoginRisk.score_max} level="CRITICAL" size={140} />
+                  <div className="fg-auth-risk-badges">
+                    <Badge tone="critical" icon={<Ban size={13} />}>
+                      {t('pages.riskDecision_BLOCK')}
+                    </Badge>
+                    <Badge tone="neutral">
+                      {t('authShort.attempts')}: {failedLoginRisk.failed_attempts_window}
+                    </Badge>
+                  </div>
+                  {failedLoginRisk.explanation && <p className="fg-one-line">{failedLoginRisk.explanation}</p>}
+                </motion.section>
+              )}
+
+              {passkeyGateFailure && (
+                <motion.section
+                  key="gate-failure"
+                  initial={reduced ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="fg-auth-risk-box fg-auth-risk-critical"
+                  role="alert"
+                >
+                  <Badge tone="critical" icon={<Ban size={13} />}>
+                    {t('pages.riskDecision_BLOCK')}
+                  </Badge>
+                  <p className="fg-one-line">{passkeyGateFailure}</p>
+                </motion.section>
+              )}
+            </AnimatePresence>
+
             {mode === 'login' && (
-              <div className="fg-auth-links">
-                <button className="recovery-link" type="button" onClick={() => onNavigate('/recovery')}>
-                  {t('pages.recoveryTitle')}
+              <div className="fg-auth-footer-links">
+                <button type="button" className="fg-mini-icon-link" onClick={() => onNavigate('/recovery')}>
+                  <KeyRound size={13} />
+                  <span>{t('authShort.recovery')}</span>
                 </button>
-                <button className="recovery-link admin-setup-link" type="button" onClick={() => onNavigate('/admin/setup')}>
-                  {t('pages.adminEnroll')}
+                <button type="button" className="fg-mini-icon-link" onClick={() => onNavigate('/admin/setup')}>
+                  <Shield size={13} />
+                  <span>{t('authShort.adminSetup')}</span>
                 </button>
               </div>
             )}
-            {result && (
-              <section className={`risk-panel ${riskClass} login-risk-panel`}>
-                <div className="risk-topline">
-                  <span>{riskEngine}</span>
-                  <span className="risk-level">{t(`pages.riskLevel_${result.risk_level.toLowerCase()}`)}</span>
-                </div>
-                <div className="risk-score-row">
-                  <strong>
-                    {result.risk_v2?.score_available === true ? (
-                      <>
-                        {Math.round(result.score)}
-                        <small>/{result.risk_v2?.score_max ?? 100}</small>
-                      </>
-                    ) : (
-                      '—'
-                    )}
-                  </strong>
-                  <div>
-                    <b>{t(`pages.riskDecision_${result.action}`)}</b>
-                  </div>
-                </div>
-                {result.action === 'STEP_UP' && result.step_up_challenge_id && result.step_up_options && (
-                  <div className="otp-box">
-                    <button className="primary-button compact" onClick={() => void verifyPasskeyStepUp()} disabled={busy}>
-                      {busy ? t('ui.verifying') : t('ui.verifyWithPasskey')}
-                    </button>
-                  </div>
-                )}
-              </section>
-            )}
-          </div>
+          </motion.div>
         </section>
       </main>
     </div>

@@ -7,6 +7,7 @@ import { ThemeProvider } from './context/ThemeContext'
 import { ToastProvider, useToast } from './context/ToastContext'
 import { AdminConsole } from './pages/AdminConsole'
 import { AdminSetupPage } from './pages/AdminSetupPage'
+import { AuthCallbackPage } from './pages/AuthCallbackPage'
 import { PublicAuthPage } from './pages/PublicAuthPage'
 import { RecoveryPage } from './pages/RecoveryPage'
 import { UserConsole } from './pages/UserConsole'
@@ -45,6 +46,16 @@ function Application() {
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
+
+  useEffect(() => {
+    if (path === '/alerts') {
+      window.history.replaceState({}, '', '/security')
+      setPath('/security')
+    } else if (path === '/admin/risk-policies' || path === '/admin/security-policies') {
+      window.history.replaceState({}, '', '/admin/policies')
+      setPath('/admin/policies')
+    }
+  }, [path])
 
   useEffect(() => {
     if (window.location.pathname !== '/auth/callback') return
@@ -156,6 +167,10 @@ function Application() {
         <Skeleton variant="card" count={2} />
       </div>
     )
+  }
+
+  if (path === '/auth/callback') {
+    return <AuthCallbackPage />
   }
 
   if (path === '/recovery') {

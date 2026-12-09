@@ -14,6 +14,7 @@ export type NavItem = {
   icon: ReactNode
   disabled?: boolean
   matchPaths?: string[]
+  group?: string
 }
 
 type AppShellProps = {
@@ -107,26 +108,30 @@ export function AppShell({
       <div className="fg-body">
         <aside className={`fg-sidebar ${mobileNavOpen ? 'is-open' : ''}`}>
           <nav className="fg-nav" aria-label={admin ? t('nav.admin') : t('pages.account')}>
-            {navItems.map((item) => {
+            {navItems.map((item, idx) => {
               const active = isActive(item)
+              const prevGroup = idx > 0 ? navItems[idx - 1].group : undefined
+              const showGroup = Boolean(item.group && item.group !== prevGroup)
               return (
-                <button
-                  key={item.path}
-                  type="button"
-                  disabled={item.disabled}
-                  onClick={() => go(item.path)}
-                  className={`fg-nav-item ${active ? 'is-active' : ''}`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId={`fg-nav-active-${admin ? 'admin' : 'user'}`}
-                      className="fg-nav-active-bg"
-                      transition={{ duration: reduced ? 0 : 0.22, ease: 'easeOut' }}
-                    />
-                  )}
-                  <span className="fg-nav-icon">{item.icon}</span>
-                  <span className="fg-nav-label">{item.label}</span>
-                </button>
+                <div key={item.path} className="fg-nav-slot">
+                  {showGroup && <span className="fg-nav-group">{item.group}</span>}
+                  <button
+                    type="button"
+                    disabled={item.disabled}
+                    onClick={() => go(item.path)}
+                    className={`fg-nav-item ${active ? 'is-active' : ''}`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId={`fg-nav-active-${admin ? 'admin' : 'user'}`}
+                        className="fg-nav-active-bg"
+                        transition={{ duration: reduced ? 0 : 0.22, ease: 'easeOut' }}
+                      />
+                    )}
+                    <span className="fg-nav-icon">{item.icon}</span>
+                    <span className="fg-nav-label">{item.label}</span>
+                  </button>
+                </div>
               )
             })}
           </nav>
