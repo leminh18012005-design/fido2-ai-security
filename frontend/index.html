@@ -1,11 +1,21 @@
 <!doctype html>
-<html lang="en" class="light">
+<html lang="vi" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#080d18" />
-    <script>try{const t=localStorage.getItem('fidoguard_theme');document.documentElement.className=t==='dark'?'dark':'light'}catch{document.documentElement.className='light'}</script>
-    <title>FIDO2 Security Console</title>
+    <meta name="theme-color" content="#060b14" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <script>
+      try {
+        const t = localStorage.getItem('fidoguard_theme');
+        document.documentElement.className = t === 'light' ? 'light' : 'dark';
+      } catch {
+        document.documentElement.className = 'dark';
+      }
+    </script>
+    <title>FIDO Guard</title>
   </head>
   <body>
     <div id="root"></div>
