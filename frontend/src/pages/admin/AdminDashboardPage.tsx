@@ -297,7 +297,7 @@ export function AdminDashboardPage({ loading, dashboard, profile, unreadAlertsCo
       <Drawer open={Boolean(drawerRow)} onClose={() => setDrawerRow(null)} title={t('pages.viewDetails')}>
         {drawerRow && (
           <div className="fg-stack">
-            {drawerRow.risk_engine_v2 && (
+            {Boolean(drawerRow.risk_engine_v2) && (
               <GeminiAssessmentExplanation
                 assessment={drawerRow.risk_engine_v2 as Record<string, any>}
                 score={typeof drawerRow.score === 'number' ? drawerRow.score : null}
