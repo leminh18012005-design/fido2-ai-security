@@ -2577,6 +2577,35 @@ button {
   background: color-mix(in srgb, var(--fg-accent) 16%, transparent);
 }
 
+.risk-chat-suggestions {
+  display: grid;
+  gap: 7px;
+  margin: 2px 0 4px;
+}
+
+.risk-chat-suggestions > span {
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.risk-chat-suggestions button {
+  justify-self: start;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--fg-border);
+  border-radius: 12px;
+  background: var(--fg-raised);
+  color: var(--fg-ink);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.risk-chat-suggestions button:hover {
+  border-color: var(--fg-accent);
+}
+
 .risk-chat-form {
   display: flex;
   gap: 8px;
@@ -3289,54 +3318,146 @@ button {
   }
 }
 
-.fg-gemini-assessment-card .fg-card-title {
+.fg-gemini-assessment-card {
+  display: grid;
+  gap: 14px;
+  border-color: color-mix(in srgb, var(--fg-accent) 28%, var(--fg-border));
+}
+
+.fg-gemini-assessment-card.is-compact {
+  padding: 16px;
+}
+
+.fg-gemini-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.fg-gemini-title {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fg-gemini-title strong {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--fg-ink);
+  white-space: nowrap;
+}
+
+.fg-gemini-icon-wrap {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  flex: none;
+  background: color-mix(in srgb, var(--fg-accent) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--fg-accent) 32%, transparent);
+  color: var(--fg-accent);
 }
 
 .fg-gemini-assessment-summary {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  margin: 14px 0;
+  gap: 8px;
 }
 
-.fg-gemini-assessment-prose {
-  margin: 0;
-  padding: 14px 16px;
+.fg-gemini-score-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--fg-raised);
   border: 1px solid var(--fg-border);
-  border-radius: 12px;
-  background: var(--fg-surface);
+  font-variant-numeric: tabular-nums;
+}
+
+.fg-gemini-score-pill strong {
+  font-size: 15px;
+  font-weight: 800;
   color: var(--fg-ink);
-  line-height: 1.7;
+}
+
+.fg-gemini-score-pill span {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.fg-gemini-prose-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--fg-accent) 26%, var(--fg-border));
+  border-left: 3px solid var(--fg-accent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--fg-accent) 9%, var(--fg-surface)), var(--fg-raised));
+}
+
+.fg-gemini-prose-icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--fg-accent);
+}
+
+.fg-gemini-prose-box p {
+  margin: 0;
+  color: var(--fg-ink);
+  font-size: 13.5px;
+  line-height: 1.72;
   white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .fg-gemini-assessment-section {
-  margin-top: 16px;
+  display: grid;
+  gap: 8px;
+}
+
+.fg-gemini-assessment-section > strong {
+  font-size: 12px;
+  color: var(--fg-secondary);
 }
 
 .fg-gemini-assessment-section ul {
   display: grid;
-  gap: 8px;
+  gap: 7px;
   padding: 0;
-  margin: 9px 0 0;
+  margin: 0;
   list-style: none;
 }
 
 .fg-gemini-assessment-section li {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 12px;
-  padding: 9px 11px;
+  padding: 9px 12px;
   border: 1px solid var(--fg-border);
-  border-radius: 9px;
-  color: var(--fg-muted);
+  border-radius: 10px;
+  background: var(--fg-raised);
+  color: var(--fg-secondary);
+  font-size: 12.5px;
 }
 
-.fg-gemini-assessment-section li strong {
+.fg-gemini-points {
   flex: 0 0 auto;
-  color: var(--fg-ink);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(234, 179, 8, 0.16);
+  color: #facc15;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.light .fg-gemini-points {
+  color: #a16207;
 }

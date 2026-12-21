@@ -11,6 +11,7 @@ export function RiskChatWidget({ context, engine }: { context: RiskChatContext |
   const [open, setOpen] = useState(false)
   const [input, setInput] = useState('')
   const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([])
+  const [suggestions, setSuggestions] = useState<string[]>([])
   const [thinking, setThinking] = useState(false)
   const generation = useRef(0)
   const chatLogRef = useRef<HTMLDivElement>(null)
@@ -25,30 +26,52 @@ export function RiskChatWidget({ context, engine }: { context: RiskChatContext |
     }
   }, [messages, open])
 
-  async function sendMessage(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!input.trim() || thinking) return
+  function openingSuggestions() {
+    if (context) {
+      if (context.action === 'STEP_UP' || context.action === 'BLOCK') {
+        return [t('chat.suggestionWhyDecision'), t('chat.suggestionRiskSignals'), t('chat.suggestionImproveSecurity')]
+      }
+      return [t('chat.suggestionRiskScore'), t('chat.suggestionRiskSignals'), t('chat.suggestionImproveSecurity')]
+    }
+    return [t('chat.suggestionPasskey'), t('chat.suggestionManageDevices'), t('chat.suggestionAccountSecurity')]
+  }
 
-    const question = input.trim()
+  async function submitQuestion(value: string) {
+    if (!value.trim() || thinking) return
+    const question = value.trim()
     const requestGeneration = ++generation.current
     setMessages((current) => [...current.slice(-98), { role: 'user', text: question }])
     setInput('')
+    setSuggestions([])
     setThinking(true)
     try {
-      const response = await api.post<{ answer: string }>('/risk/chat', {
+      const response = await api.post<{ answer: string; suggested_questions?: string[] }>('/risk/chat', {
         question: (i18n.language === 'vi' ? `Hãy luôn trả lời bằng tiếng Việt. Câu hỏi: ${question}` : question).slice(0, 1000),
         history: messages.slice(-12).map(({ role, text }) => ({ role, content: text })),
       })
       if (requestGeneration === generation.current) {
         setMessages((current) => [...current.slice(-99), { role: 'assistant', text: response.data.answer }])
+        const generated = response.data.suggested_questions?.filter((item) => typeof item === 'string' && item.trim()).slice(0, 3) ?? []
+        setSuggestions(generated.length === 3 ? generated : openingSuggestions())
       }
     } catch (error) {
       if (requestGeneration === generation.current) {
         setMessages((current) => [...current.slice(-99), { role: 'assistant', text: errorMessage(error) }])
+        setSuggestions(openingSuggestions())
       }
     } finally {
       if (requestGeneration === generation.current) setThinking(false)
     }
+  }
+
+  function sendMessage(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void submitQuestion(input)
+  }
+
+  function openChat() {
+    if (messages.length === 0) setSuggestions(openingSuggestions())
+    setOpen(true)
   }
 
   function closeChat() {
@@ -130,7 +153,7 @@ export function RiskChatWidget({ context, engine }: { context: RiskChatContext |
           className={`login-risk-chat-launcher${adminMode ? ' admin-chat-launcher' : ''}`}
           aria-label={t('chat.open')}
           title={t('chat.open')}
-          onClick={() => setOpen(true)}
+          onClick={openChat}
         >
           <MessageSquare size={22} />
         </button>
@@ -181,6 +204,16 @@ export function RiskChatWidget({ context, engine }: { context: RiskChatContext |
                   <span className="thinking-dots">...</span>
                 </span>
               </p>
+            )}
+            {suggestions.length > 0 && !thinking && (
+              <div className="risk-chat-suggestions" aria-label={t('chat.suggestions')}>
+                <span>{t('chat.suggestions')}</span>
+                {suggestions.map((question) => (
+                  <button key={question} type="button" onClick={() => void submitQuestion(question)}>
+                    {question}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
           <form className="risk-chat-form" onSubmit={sendMessage}>

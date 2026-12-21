@@ -106,8 +106,10 @@ class GeminiRiskScorer:
                 "at most once. Compute each group as the selected rule points capped at its fixed group cap; "
                 "total_score is the sum of the five group scores. Return ALLOW for 0-29, STEP_UP for 30-64, "
                 "and BLOCK for 65-100. Do not invent signals, rules, points, or actions. "
-                f"Write the explanation in {self.response_language} only. Include a short "
-                "evidence-grounded explanation and confidence from 0 to 1. "
+                f"Write the explanation in {self.response_language} only. "
+                + ("Use natural Vietnamese WITH full diacritics (tiếng Việt có đầy đủ dấu thanh và dấu mũ, ví dụ: 'Hệ thống ghi nhận...'). Never omit Vietnamese accents. " if self.response_language == "Vietnamese" else "")
+                + "Do not mention location or GeoIP factors in the explanation. "
+                "Include a short evidence-grounded explanation and confidence from 0 to 1. "
                 f"Group caps: {json.dumps({key: RISK_CATEGORY_CAPS[key] for key in RISK_SCORE_CATEGORIES})}. "
                 f"Rule catalog: {json.dumps(rule_catalog, separators=(',', ':'))}. "
                 f"Observed evidence: {json.dumps(evidence, separators=(',', ':'))}"

@@ -148,20 +148,24 @@ def risk_chat(payload: RiskChatRequest, request: Request, auth: AuthenticatedUse
             },
         }
         grounded.history = list(grounded.history)
-        answer = GeminiRiskChat(api_key, settings.gemini_model).answer(
-            grounded,
-            account_context=account_context,
-            tool_executor=RiskChatDatabaseTools(
-                db,
-                user_id=user_id,
-                current_session_id=auth.session.id,
-            ).execute,
-        )
+        chat = GeminiRiskChat(api_key, settings.gemini_model)
+        tool_executor = RiskChatDatabaseTools(
+            db,
+            user_id=user_id,
+            current_session_id=auth.session.id,
+        ).execute
+        if hasattr(chat, "answer_with_suggestions"):
+            answer, suggested_questions = chat.answer_with_suggestions(
+                grounded, account_context=account_context, tool_executor=tool_executor
+            )
+        else:  # Compatibility for existing integrations that provide answer() only.
+            answer = chat.answer(grounded, account_context=account_context, tool_executor=tool_executor)
+            suggested_questions = []
     except RiskChatUnavailable as exc:
         raise HTTPException(status_code=503, detail=exc.error_code) from exc
     db.add(AuditLog(actor_id=auth.user.id, action="ai_recommendation_generated", entity_type="security_copilot", entity_id=None, ip_address=client_ip(request), details={"provider": "gemini"}))
     db.commit()
-    return RiskChatResponse(answer=answer)
+    return RiskChatResponse(answer=answer, suggested_questions=suggested_questions)
 
 
 @router.post(

@@ -57,3 +57,4 @@ class RiskChatRequest(BaseModel):
 
 class RiskChatResponse(BaseModel):
     answer: str = Field(min_length=1, max_length=2000)
+    suggested_questions: list[str] = Field(default_factory=list, max_length=3)

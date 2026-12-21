@@ -73,7 +73,7 @@ export function HeaderRiskBadge({ riskData }: { riskData: RiskResult | null }) {
           {scoreAvailable && riskData.risk_v2 && (
             <div className="fg-risk-mini-bars">
               {Object.entries(riskData.risk_v2.category_scores)
-                .filter(([cat]) => ['DEVICE', 'NETWORK', 'LOCATION', 'BEHAVIOR', 'ACCOUNT'].includes(cat.toUpperCase()))
+                .filter(([cat]) => ['DEVICE', 'NETWORK', 'BEHAVIOR', 'ACCOUNT'].includes(cat.toUpperCase()))
                 .map(([cat, value]) => {
                   const max = value.max_score ?? value.max ?? 20
                   const pct = max > 0 ? Math.min(100, (value.score / max) * 100) : 0

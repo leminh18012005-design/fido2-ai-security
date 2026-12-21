@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
-import { Activity, Check, Globe, KeyRound, Laptop, MapPin, Monitor, Pencil, ShieldAlert, Smartphone, UserCheck, Wifi, X } from 'lucide-react'
+import { Activity, Check, Globe, KeyRound, Laptop, Monitor, Pencil, ShieldAlert, Smartphone, UserCheck, Wifi, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from 'recharts'
 import { Badge, Card, EmptyState, RiskGauge, Skeleton, Tooltip } from '../../components/ui'
@@ -15,12 +15,11 @@ type UserSecurityCenterPageProps = {
   onLockdownDevice: (device: { id?: string; name?: string }) => void
 }
 
-const FACTOR_ORDER = ['DEVICE', 'NETWORK', 'LOCATION', 'BEHAVIOR', 'ACCOUNT'] as const
+const FACTOR_ORDER = ['DEVICE', 'NETWORK', 'BEHAVIOR', 'ACCOUNT'] as const
 
 const FACTOR_ICON: Record<string, ReactNode> = {
   DEVICE: <Laptop size={15} />,
   NETWORK: <Wifi size={15} />,
-  LOCATION: <MapPin size={15} />,
   BEHAVIOR: <Activity size={15} />,
   ACCOUNT: <UserCheck size={15} />,
 }

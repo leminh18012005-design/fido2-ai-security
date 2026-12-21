@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Database, Globe, History, Save, Shield, Sliders } from 'lucide-react'
+import { History, Save, Shield, Sliders } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Drawer, EmptyState, Skeleton, Tabs } from '../../components/ui'
 import { formatRelativeTime } from '../../utils/security'
@@ -23,7 +23,6 @@ export function AdminPoliciesPage({
   loginPolicies,
   enginePolicy,
   policyHistory,
-  locationReport,
   onSaveLoginPolicy,
   onSaveEngineConfig,
 }: AdminPoliciesPageProps) {
@@ -67,9 +66,6 @@ export function AdminPoliciesPage({
       </div>
     )
   }
-
-  const database = locationReport?.geoip_database ?? {}
-  const dbStatus = String(database.status ?? 'UNAVAILABLE')
 
   return (
     <div className="fg-stack">
@@ -157,39 +153,6 @@ export function AdminPoliciesPage({
         )
       ) : (
         <div className="fg-stack">
-          {/* 3 GeoIP Status Cards */}
-          <div className="fg-geoip-grid">
-            <Card>
-              <div className="fg-geoip-card">
-                <Globe size={18} className="fg-accent-icon" />
-                <div>
-                  <span>{t('pages.locationProvider')}</span>
-                  <strong>{String(locationReport?.provider ?? 'maxmind-mmdb')}</strong>
-                </div>
-              </div>
-            </Card>
-            <Card>
-              <div className="fg-geoip-card">
-                <Database size={18} className="fg-accent-icon" />
-                <div>
-                  <span>{t('pages.locationDatabase')}</span>
-                  <Badge tone={dbStatus === 'AVAILABLE' ? 'low' : 'guarded'}>
-                    {t(`pages.riskCoverage_${dbStatus}`, { defaultValue: dbStatus })}
-                  </Badge>
-                </div>
-              </div>
-            </Card>
-            <Card>
-              <div className="fg-geoip-card">
-                <Shield size={18} className="fg-accent-icon" />
-                <div>
-                  <span>{t('pages.locationPolicy')}</span>
-                  <strong>{t('pages.locationBinaryPolicy')} · 0–15</strong>
-                </div>
-              </div>
-            </Card>
-          </div>
-
           {/* Editable Risk Engine Fields Only */}
           {engineForm.ai_timeout_seconds !== undefined ? (
             <Card>
