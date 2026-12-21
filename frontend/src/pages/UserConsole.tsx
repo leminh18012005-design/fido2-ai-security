@@ -256,7 +256,6 @@ export function UserConsole({
           onComplete={(reauth) => {
             setLockdownTarget(null)
             if (reauth) {
-              sessionStorage.removeItem('session_token')
               sessionStorage.removeItem('session_id')
               window.location.href = '/login'
             } else {

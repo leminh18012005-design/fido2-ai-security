@@ -40,6 +40,7 @@ from app.models.entities import (
     SecurityAlert,
     StepUpChallenge,
     User,
+    UserAccountExtension,
     UserSession,
     WebauthnChallenge,
 )
@@ -313,6 +314,11 @@ def registration_options(payload: RegistrationOptionsRequest, request: Request, 
             raise HTTPException(status_code=503, detail="ADMIN_SETUP_DISABLED")
         if not payload.setup_token or not secrets.compare_digest(payload.setup_token, setup_token):
             raise HTTPException(status_code=403, detail="Valid admin setup token is required")
+    else:
+        extension = db.get(UserAccountExtension, user.id)
+        has_password = extension is not None and bool(extension.password_hash)
+        if user.status != "pending" or has_password:
+            raise HTTPException(status_code=409, detail="ACCOUNT_ALREADY_HAS_AUTH_METHOD")
     return _create_registration_options(user, request, db)
 
 
@@ -358,12 +364,38 @@ def _create_registration_options(user: User, request: Request, db: Session) -> d
 
 @router.post("/passkey/register/verify", summary="Verify and store a new passkey")
 def registration_verify(payload: RegisterVerifyRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, object]:
+    return _verify_passkey_registration(payload, request, db, authenticated=False)
+
+
+def _verify_passkey_registration(
+    payload: RegisterVerifyRequest,
+    request: Request,
+    db: Session,
+    *,
+    authenticated: bool,
+) -> dict[str, object]:
     if payload.user_id is not None:
         user = db.get(User, payload.user_id)
     else:
         user = db.scalar(select(User).where((User.username == payload.username) | (User.email == payload.username)))
     if user is None:
         raise HTTPException(status_code=404, detail="USER_NOT_FOUND")
+    if not authenticated and user.role != "admin" and user.status != "pending":
+        now_check = datetime.now(timezone.utc)
+        has_recent_recovery = db.scalar(
+            select(RecoveryCode.id)
+            .where(
+                RecoveryCode.user_id == user.id,
+                RecoveryCode.used_at.is_not(None),
+                RecoveryCode.used_at >= now_check - timedelta(minutes=15),
+            )
+            .limit(1)
+        ) is not None
+        has_active_cred = db.scalar(
+            select(Credential.id).where(Credential.user_id == user.id, Credential.status == "active").limit(1)
+        ) is not None
+        if not (has_recent_recovery and not has_active_cred):
+            raise HTTPException(status_code=409, detail="ACCOUNT_ALREADY_HAS_AUTH_METHOD")
     credential_data = payload.credential.model_dump(by_alias=True)
     if payload.credential.id != payload.credential.rawId:
         raise HTTPException(status_code=400, detail="INVALID_CREDENTIAL")
@@ -473,7 +505,7 @@ def add_passkey_verify(
 ) -> dict[str, object]:
     if payload.user_id != auth.user.id:
         raise HTTPException(status_code=403, detail="Passkey must belong to the authenticated user")
-    return registration_verify(payload, request, db)
+    return _verify_passkey_registration(payload, request, db, authenticated=True)
 
 
 @router.post("/recovery", summary="Use a one-time recovery code to register a new passkey")

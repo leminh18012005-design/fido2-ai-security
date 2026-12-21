@@ -203,6 +203,26 @@ def password_login(payload: PasswordLoginRequest, request: Request, response: Re
         
     if result.action == "STEP_UP":
         credential_rows = db.scalars(select(Credential).where(Credential.user_id == user.id, Credential.status == "active")).all()
+        if not credential_rows:
+            attempt.status = "blocked"
+            attempt.failure_reason = "step_up_passkey_required"
+            attempt.completed_at = now
+            db.commit()
+            return {
+                "success": False,
+                "authentication": "verified",
+                "score": int(overall_score),
+                "risk_level": result.level,
+                "action": "BLOCK",
+                "engine": result.engine,
+                "step_up_required": False,
+                "passkey_setup_url": "/recovery",
+                "explanation": result.explanation,
+                "risk_v2": evaluation,
+                "message": "Additional Passkey verification is required, but no active passkey is registered.",
+                "role": user.role,
+                "requires_password_setup": False,
+            }
         options = generate_authentication_options(
             rp_id=get_settings().rp_id, challenge=secrets.token_bytes(32), timeout=60000,
             allow_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(row.credential_id)) for row in credential_rows],

@@ -6,8 +6,6 @@ export const api = axios.create({
 })
 
 api.interceptors.request.use((config) => {
-  const token = sessionStorage.getItem('session_token')
-  if (token) config.headers.Authorization = `Bearer ${token}`
   const language = localStorage.getItem('fidoguard_language')
   if (language === 'vi' || language === 'en') config.headers['Accept-Language'] = language
   return config

@@ -143,7 +143,7 @@ export function RiskChatWidget({ context, engine }: { context: RiskChatContext |
     setPosition({ left, top })
   }
 
-  if (!sessionStorage.getItem('session_token')) return null
+  if (!sessionStorage.getItem('session_id')) return null
 
   return (
     <>

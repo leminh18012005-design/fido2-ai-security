@@ -110,7 +110,7 @@ export function NotificationBell({ admin, onNavigate }: { admin: boolean; onNavi
 
   const load = useCallback(
     async (withItems: boolean) => {
-      if (!sessionStorage.getItem('session_token') || document.hidden) return
+      if (!sessionStorage.getItem('session_id') || document.hidden) return
       setError(false)
       try {
         if (withItems) setLoading(true)

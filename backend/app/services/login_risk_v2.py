@@ -21,6 +21,7 @@ from app.services.risk_v2 import (
     build_gemini_risk_evaluation,
     effective_risk_config,
     evaluateHardRules,
+    evaluate_risk_v2,
 )
 from app.services.risk_evidence import HttpNetworkIntelProvider, MaxMindGeoIPProvider, assess_location_evidence, normalize_ip
 
@@ -473,7 +474,7 @@ def evaluate_login_risk_v2(
         .join(RiskAssessment, RiskAssessment.login_attempt_id == LoginAttempt.id)
         .where(LoginAttempt.user_id == user.id, LoginAttempt.status == "success", LoginAttempt.is_simulated.is_(False), LoginAttempt.id != attempt.id)
         .order_by(LoginAttempt.created_at.desc())
-    ).yield_per(100)
+    ).all()
     trusted_locations: dict[str, dict[str, Any]] = {}
     for prior_attempt, assessment in location_history:
         prior = ((assessment.features or {}).get("risk_engine_v2") or {}).get("location_evidence") or {}
@@ -547,19 +548,15 @@ def evaluate_login_risk_v2(
         evaluation["ai_model"] = settings.gemini_model
         evaluation["ai_prompt_version"] = GeminiRiskScorer.PROMPT_VERSION
     except GeminiAnomalyError as exc:
-        logger.warning("Gemini risk scoring unavailable (%s)", exc.error_code)
-        evaluation = _build_unscored_block_evaluation(
-            context,
-            risk_config,
-            ai_status=exc.error_code,
-            ai_error=exc.error_code,
-            decision_reason="AI_SCORING_UNAVAILABLE",
-        )
-        evaluation["ai_score_source"] = "AI_FAILURE_BLOCK"
-        evaluation["ai_score_enabled"] = True
-        evaluation["ai_max_points"] = RISK_SCORE_MAX
+        logger.warning("Gemini risk scoring unavailable (%s); falling back to V4.1 rules", exc.error_code)
+        evaluation = evaluate_risk_v2(context, config=risk_config)
+        evaluation["ai_status"] = exc.error_code
+        evaluation["ai_error"] = exc.error_code
+        evaluation["ai_score_source"] = "AI_UNAVAILABLE_FALLBACK"
+        evaluation["ai_score_enabled"] = False
         evaluation["ai_model"] = settings.gemini_model
         evaluation["ai_prompt_version"] = GeminiRiskScorer.PROMPT_VERSION
+        evaluation["decision_reason"] = "AI_UNAVAILABLE_FALLBACK"
         ai_result = None
     return evaluation, policy, {"risk_policy": risk_policy, "signals": context, "ai_result": ai_result}
 

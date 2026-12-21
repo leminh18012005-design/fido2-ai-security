@@ -74,15 +74,12 @@ app.add_middleware(
     https_only=settings.auth_cookie_secure,
 )
 
-# ==========================================
-# SỬA LỖI CORS TẠI ĐÂY
-# ==========================================
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],  # Cho phép tất cả các method (bao gồm OPTIONS)
-    allow_headers=["*"],  # Cho phép tất cả các header
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "Accept-Language"],
 )
 
 app.include_router(risk_router)

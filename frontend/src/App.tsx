@@ -112,7 +112,6 @@ function Application() {
       })
       .catch((error) => {
         if (!alive) return
-        sessionStorage.removeItem('session_token')
         sessionStorage.removeItem('session_id')
         setActiveSession('')
         setRequiresPasswordSetup(false)
@@ -148,7 +147,6 @@ function Application() {
     if (!activeSession) return
     try {
       await api.post('/auth/passkey/logout', { session_id: activeSession })
-      sessionStorage.removeItem('session_token')
       sessionStorage.removeItem('session_id')
       sessionStorage.removeItem('login_risk_data')
       setActiveSession('')

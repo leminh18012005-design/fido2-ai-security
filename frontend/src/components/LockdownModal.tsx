@@ -32,7 +32,6 @@ export function LockdownModal({
         reason,
       })
       if (response.data.reauthentication_required) {
-        sessionStorage.removeItem('session_token')
         sessionStorage.removeItem('session_id')
       }
       onComplete(Boolean(response.data.reauthentication_required))

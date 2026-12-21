@@ -157,8 +157,7 @@ export function PublicAuthPage({
       sessionStorage.setItem('login_risk_data', JSON.stringify(response.data))
       setResult(response.data)
       onChatContext(toRiskChatContext(response.data))
-      if (response.data.access_token && response.data.session_id) {
-        sessionStorage.setItem('session_token', response.data.access_token)
+      if (response.data.session_id) {
         sessionStorage.setItem('session_id', response.data.session_id)
         onSessionChange(response.data.session_id)
         const needsSetup = Boolean(response.data.requires_password_setup)
@@ -242,7 +241,6 @@ export function PublicAuthPage({
         pushToast(localizeRuntimeMessage(data.message), 'warning')
         return
       }
-      if (data.access_token) sessionStorage.setItem('session_token', data.access_token)
       sessionStorage.setItem('session_id', data.session_id)
       onSessionChange(data.session_id)
       onRequiresPasswordSetup(Boolean(data.requires_password_setup))
@@ -261,7 +259,6 @@ export function PublicAuthPage({
     try {
       const credential = await startAuthentication({ optionsJSON: result.step_up_options })
       const response = await api.post('/auth/step-up/passkey/verify', { step_up_challenge_id: stepUpId, credential })
-      sessionStorage.setItem('session_token', response.data.access_token)
       sessionStorage.setItem('session_id', response.data.session_id)
       onSessionChange(response.data.session_id)
       const needsSetup = Boolean(response.data.requires_password_setup)
