@@ -22,6 +22,7 @@ from webauthn.helpers.structs import (
     AuthenticatorSelectionCriteria,
     PublicKeyCredentialDescriptor,
     PublicKeyCredentialHint,
+    ResidentKeyRequirement,
     UserVerificationRequirement,
 )
 
@@ -335,6 +336,7 @@ def _create_registration_options(user: User, request: Request, db: Session) -> d
         challenge=secrets.token_bytes(32),
         timeout=60000,
         authenticator_selection=AuthenticatorSelectionCriteria(
+            resident_key=ResidentKeyRequirement.PREFERRED,
             user_verification=UserVerificationRequirement.REQUIRED,
         ),
         hints=[
@@ -345,7 +347,10 @@ def _create_registration_options(user: User, request: Request, db: Session) -> d
         exclude_credentials=[
             PublicKeyCredentialDescriptor(id=base64url_to_bytes(row.credential_id)) for row in credentials
         ],
-        supported_pub_key_algs=[COSEAlgorithmIdentifier.ECDSA_SHA_256],
+        supported_pub_key_algs=[
+            COSEAlgorithmIdentifier.ECDSA_SHA_256,
+            COSEAlgorithmIdentifier.RSASSA_PKCS1_v1_5_SHA_256,
+        ],
     )
     option_data = json.loads(options_to_json(options))
     db.add(

@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     admin_setup_token: str | None = None
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
+    gemini_risk_timeout_seconds: float = 10.0
     trusted_proxy_cidrs: str = ""
     geoip_mmdb_path: str | None = None
     network_intel_url: str | None = None
